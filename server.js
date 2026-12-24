@@ -363,6 +363,7 @@ io.on('connection', (socket) => {
       const room = {
         id: roomId,
         hostKey: key,
+        ownerKey: key, // creador de la sala: recupera el rol de cantor si vuelve
         players: new Map([[key, player]]),
         state: 'lobby',
         calledNumbers: [],
@@ -444,8 +445,13 @@ io.on('connection', (socket) => {
       socket.data.playerKey = key;
       socket.join(roomId);
       cancelCleanup(room);
-      // Si el cantor está desconectado, el primero que vuelve toma el rol.
-      if (room.players.get(room.hostKey)?.online !== true) room.hostKey = key;
+      // El creador de la sala recupera el rol de cantor al volver (p. ej. tras
+      // bloquear el móvil): el traspaso por desconexión es solo temporal.
+      if (room.ownerKey === key) {
+        room.hostKey = key;
+      } else if (room.players.get(room.hostKey)?.online !== true) {
+        room.hostKey = key; // si el cantor no está, el primero que vuelve toma el rol
+      }
 
       // Enviar estado actual y sus cartones/marcas tal como estaban.
       socket.emit('roomUpdate', roomState(room));
@@ -478,6 +484,8 @@ io.on('connection', (socket) => {
       const next = [...room.players.values()].find((p) => p.online) || room.players.values().next().value;
       room.hostKey = next.key;
     }
+    // Si el creador se va definitivamente, el nuevo cantor pasa a ser el dueño.
+    if (room.ownerKey === key) room.ownerKey = room.hostKey;
     emitRoom(room);
     cb?.({ ok: true });
   });
@@ -494,6 +502,7 @@ io.on('connection', (socket) => {
     if (target.key === room.hostKey) return cb?.({ ok: false, error: 'No puedes quitarte a ti mismo.' });
 
     room.players.delete(target.key);
+    if (target.key === room.ownerKey) room.ownerKey = room.hostKey;
     // Avisar a su dispositivo (si sigue conectado) para que salga de la sala.
     if (target.id) {
       const s = io.sockets.sockets.get(target.id);
