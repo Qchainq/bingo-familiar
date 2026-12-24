@@ -1047,6 +1047,7 @@ $('btnCreate').addEventListener('click', () => {
   try { savedVoice = localStorage.getItem('bingoVoice') || 'salome'; } catch (e) { /* nada */ }
   socket.emit('createRoom', { name, play: createRole, voice: savedVoice }, (resp) => {
     if (!resp.ok) return ($('homeError').textContent = resp.error);
+    $('homeError').textContent = '';
     state.roomId = resp.roomId;
     state.playerKey = resp.key;
     state.isHost = true;
@@ -1066,6 +1067,7 @@ $('btnJoin').addEventListener('click', () => {
   clearSession();
   socket.emit('joinRoom', { roomId: code, name }, (resp) => {
     if (!resp.ok) return ($('homeError').textContent = resp.error);
+    $('homeError').textContent = '';
     state.roomId = resp.roomId;
     state.playerKey = resp.key;
     state.isHost = false;
@@ -1129,6 +1131,7 @@ function leaveRoomNow() {
   socket.emit('leaveRoom', {});
   clearSession();
   resetLocal();
+  $('homeError').textContent = '';
   showView('home');
 }
 $('btnLeave').addEventListener('click', leaveRoomNow);
