@@ -788,6 +788,9 @@ io.on('connection', (socket) => {
     if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
     if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede reiniciar.' });
 
+    // keepCards = true → "otra ronda con los mismos cartones": se conservan los
+    // cartones de todos y solo se limpian las marcas de la ronda anterior.
+    const keepCards = data?.keepCards === true;
     stopAutoDraw(room);
     room.state = 'lobby';
     room.calledNumbers = [];
@@ -799,11 +802,15 @@ io.on('connection', (socket) => {
     room.roundStartedAt = 0;
     room.roundEndedAt = 0;
     for (const p of room.players.values()) {
-      p.cards = [];
-      p.marked = [];
+      if (keepCards) {
+        p.marked = p.cards.map(() => new Set());
+      } else {
+        p.cards = [];
+        p.marked = [];
+      }
     }
     emitRoom(room);
-    cb?.({ ok: true });
+    cb?.({ ok: true, kept: keepCards });
   });
 
   socket.on('disconnect', () => {

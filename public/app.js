@@ -979,6 +979,7 @@ function notifyRoster(data) {
 
 socket.on('roomUpdate', (data) => {
   notifyRoster(data);
+  const prevState = state.room ? state.room.state : null;
   state.room = data;
   refreshMyRole();
   if (state.roomId) {
@@ -992,6 +993,11 @@ socket.on('roomUpdate', (data) => {
       const me = (data.players || []).find((p) => p.id === socket.id);
       if (me && me.cardCount === 0) { state.cards = []; state.marked = []; }
       $('cardsSaved').textContent = '';
+      // Si venimos de una partida y conservamos los cartones ("otra ronda"),
+      // avisamos de que no hace falta volver a elegirlos.
+      if (prevState === 'playing' && state.cards.length > 0) {
+        $('cardsSaved').textContent = '↺ Se conservan tus cartones para esta ronda.';
+      }
       $('lobbyError').textContent = '';
       $('winOverlay').classList.add('hidden');
       $('historyModal').classList.add('hidden');
@@ -1305,9 +1311,20 @@ $('btnReset').addEventListener('click', () => {
 });
 
 $('btnConfirmCancel').addEventListener('click', () => $('confirmModal').classList.add('hidden'));
+// "Elegir cartones de nuevo": reinicio completo (como antes).
 $('btnConfirmOk').addEventListener('click', () => {
   $('confirmModal').classList.add('hidden');
-  socket.emit('resetGame', {});
+  socket.emit('resetGame', {}, (resp) => {
+    if (resp && !resp.ok) toast(resp.error || 'No se pudo reiniciar la ronda');
+  });
+});
+// "Otra ronda con los mismos cartones": se conservan los cartones de todos.
+$('btnConfirmKeep').addEventListener('click', () => {
+  $('confirmModal').classList.add('hidden');
+  socket.emit('resetGame', { keepCards: true }, (resp) => {
+    if (!resp || !resp.ok) return toast((resp && resp.error) || 'No se pudo reiniciar la ronda');
+    toast('🔁 Nueva ronda con los mismos cartones');
+  });
 });
 
 $('btnClaim').addEventListener('click', () => {
