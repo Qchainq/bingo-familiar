@@ -291,12 +291,15 @@ function speakBall(letter, num, onStart) {
   speak(`${LETTER_SPOKEN[letter] || letter}, ${numToWords(num)}`, onStart);
 }
 
-// Voz neuronal pregrabada (mucho más humana). Si no puede sonar, usa la voz del sistema.
-// Se usa UN solo reproductor reutilizable: en móvil, una vez "desbloqueado" con un
-// toque, se puede reproducir después desde temporizadores (sin gesto del usuario).
+// Voz neuronal pregrabada (mucho más humana).
+// Se reproduce por Web Audio (el mismo AudioContext del pitido): en iPhone suena
+// aunque no haya toques recientes, porque el AudioContext ya está desbloqueado.
+// Si eso falla, se intenta con un <audio> reutilizable y, por último, la voz del sistema.
 let voiceAudioEl = null;
 let voiceUnlocked = false;
-let currentVoiceAudio = null; // para que nunca suenen dos voces a la vez
+let currentVoiceAudio = null; // <audio> en uso
+let currentVoiceSource = null; // AudioBufferSourceNode en uso
+const voiceBuffers = new Map(); // src -> AudioBuffer decodificado
 
 function getVoiceAudioEl() {
   if (!voiceAudioEl) {
@@ -306,7 +309,7 @@ function getVoiceAudioEl() {
   return voiceAudioEl;
 }
 
-// "Desbloquear" el audio con el primer toque (iOS lo exige para reproducir luego).
+// "Desbloquear" el <audio> con el primer toque (respaldo; en iOS lo exige).
 function unlockVoiceAudio() {
   if (voiceUnlocked) return;
   voiceUnlocked = true;
@@ -321,7 +324,63 @@ function stopCurrentVoice() {
   if (currentVoiceAudio && !currentVoiceAudio.ended && !currentVoiceAudio.paused) {
     try { currentVoiceAudio.pause(); } catch (e) { /* nada */ }
   }
+  if (currentVoiceSource) {
+    try { currentVoiceSource.stop(); } catch (e) { /* nada */ }
+    currentVoiceSource = null;
+  }
 }
+
+async function loadVoiceBuffer(src) {
+  if (voiceBuffers.has(src)) return voiceBuffers.get(src);
+  const ctx = ensureAudio();
+  const res = await fetch(src);
+  if (!res.ok) throw new Error('audio ' + res.status);
+  const data = await res.arrayBuffer();
+  const buf = await ctx.decodeAudioData(data);
+  voiceBuffers.set(src, buf);
+  return buf;
+}
+
+async function playVoiceViaCtx(src, onStart, onFail) {
+  try {
+    const ctx = ensureAudio();
+    if (ctx.state === 'suspended') await ctx.resume();
+    const buf = await loadVoiceBuffer(src);
+    stopCurrentVoice();
+    const node = ctx.createBufferSource();
+    node.buffer = buf;
+    node.connect(ctx.destination);
+    node.onended = () => { if (currentVoiceSource === node) currentVoiceSource = null; };
+    currentVoiceSource = node;
+    node.start();
+    if (onStart) onStart();
+    return true;
+  } catch (e) {
+    if (onFail) onFail();
+    return false;
+  }
+}
+
+// Respaldo con el elemento <audio> reutilizable.
+function playVoiceViaElement(src, onStart, onFail) {
+  try {
+    stopCurrentVoice();
+    const audio = getVoiceAudioEl();
+    currentVoiceAudio = audio;
+    audio.onplaying = onStart || null;
+    audio.onerror = onFail || null;
+    audio.src = src;
+    audio.play().catch(() => { if (onFail) onFail(); });
+  } catch (e) {
+    if (onFail) onFail();
+  }
+}
+
+function playVoiceFile(src, onStart, onFail) {
+  // 1) Web Audio (fiable en iPhone sin toques recientes) → 2) <audio> → 3) voz del sistema
+  playVoiceViaCtx(src, onStart, () => playVoiceViaElement(src, onStart, onFail));
+}
+
 function announceBall(ball, onStart) {
   let startCalled = false;
   const start = () => { if (!startCalled) { startCalled = true; if (onStart) onStart(); } };
@@ -331,45 +390,17 @@ function announceBall(ball, onStart) {
     fellBack = true;
     speakBall(ball.letter, ball.num, start);
   };
-  try {
-    stopCurrentVoice();
-    const audio = getVoiceAudioEl();
-    currentVoiceAudio = audio;
-    audio.onplaying = start;
-    audio.onerror = fallback;
-    audio.src = `audio/${voiceDir()}/ball-${ball.num}.mp3`;
-    audio.play().catch(fallback);
-    setTimeout(start, 1600);
-  } catch (e) {
-    fallback();
-  }
+  playVoiceFile(`audio/${voiceDir()}/ball-${ball.num}.mp3`, start, fallback);
+  setTimeout(start, 1600);
 }
 
 function playIntroVoice() {
-  try {
-    stopCurrentVoice();
-    const audio = getVoiceAudioEl();
-    currentVoiceAudio = audio;
-    audio.onplaying = null;
-    audio.onerror = () => speak('¡Suerte para todos! ¡Primera balota!');
-    audio.src = `audio/${voiceDir()}/intro.mp3`;
-    audio.play().catch(() => speak('¡Suerte para todos! ¡Primera balota!'));
-  } catch (e) {
-    speak('¡Suerte para todos! ¡Primera balota!');
-  }
+  playVoiceFile(`audio/${voiceDir()}/intro.mp3`, null, () => speak('¡Suerte para todos! ¡Primera balota!'));
 }
 
 // Escuchar la voz elegida (al seleccionarla en el lobby o con "Probar voz").
 function previewVoice() {
-  try {
-    stopCurrentVoice();
-    const audio = getVoiceAudioEl();
-    currentVoiceAudio = audio;
-    audio.onplaying = null;
-    audio.onerror = null;
-    audio.src = `audio/${voiceDir()}/intro.mp3`;
-    audio.play().catch(() => toast('No se pudo reproducir la voz.'));
-  } catch (e) { /* nada */ }
+  playVoiceFile(`audio/${voiceDir()}/intro.mp3`, null, () => toast('No se pudo reproducir la voz.'));
 }
 
 // Animación de "tómbola": la balota gira mostrando números al azar y luego se revela.
