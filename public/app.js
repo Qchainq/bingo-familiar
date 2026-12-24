@@ -1391,6 +1391,13 @@ fetch('/info')
   .then((info) => {
     serverInfo = info;
     const base = baseUrl();
+    // El texto del QR de portada depende de si estamos en red local o en internet.
+    const qrNet = $('qrNetText');
+    if (qrNet) {
+      qrNet.textContent = isLocalHost()
+        ? '📶 Accede desde otros dispositivos en la misma red local.'
+        : '🌐 Ábrelo en cualquier dispositivo — funciona por internet.';
+    }
     const hint = $('serverHint');
     if (base) {
       if (isLocalHost()) {
