@@ -125,8 +125,34 @@ function resetLocal() {
 // ---------------------------------------------------------------------------
 // Navegación entre pantallas
 // ---------------------------------------------------------------------------
+// Mantener la pantalla encendida mientras el cantor está en la partida:
+// si el móvil se bloquea, el navegador suspende la página y se corta la voz.
+let wakeLock = null;
+let wakeLockPending = false;
+async function requestWakeLock() {
+  try {
+    if (!navigator.wakeLock || document.visibilityState !== 'visible') return;
+    if (wakeLock || wakeLockPending) return;
+    wakeLockPending = true;
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch (e) { /* no soportado o denegado */ }
+  wakeLockPending = false;
+}
+function releaseWakeLock() {
+  try { if (wakeLock) wakeLock.release(); } catch (e) { /* nada */ }
+  wakeLock = null;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.isHost && $('view-game').classList.contains('active')) {
+    requestWakeLock();
+  }
+});
+
 function showView(name) {
   ['home', 'lobby', 'game'].forEach((v) => $('view-' + v).classList.toggle('active', v === name));
+  if (name === 'game' && state.isHost) requestWakeLock();
+  else releaseWakeLock();
 }
 
 function toast(msg) {
@@ -266,7 +292,31 @@ function speakBall(letter, num, onStart) {
 }
 
 // Voz neuronal pregrabada (mucho más humana). Si no puede sonar, usa la voz del sistema.
+// Se usa UN solo reproductor reutilizable: en móvil, una vez "desbloqueado" con un
+// toque, se puede reproducir después desde temporizadores (sin gesto del usuario).
+let voiceAudioEl = null;
+let voiceUnlocked = false;
 let currentVoiceAudio = null; // para que nunca suenen dos voces a la vez
+
+function getVoiceAudioEl() {
+  if (!voiceAudioEl) {
+    voiceAudioEl = new Audio();
+    voiceAudioEl.preload = 'auto';
+  }
+  return voiceAudioEl;
+}
+
+// "Desbloquear" el audio con el primer toque (iOS lo exige para reproducir luego).
+function unlockVoiceAudio() {
+  if (voiceUnlocked) return;
+  voiceUnlocked = true;
+  try {
+    const audio = getVoiceAudioEl();
+    audio.src = 'audio/silence.wav';
+    audio.play().then(() => { try { audio.pause(); } catch (e) { /* nada */ } }).catch(() => { /* nada */ });
+  } catch (e) { /* nada */ }
+}
+
 function stopCurrentVoice() {
   if (currentVoiceAudio && !currentVoiceAudio.ended && !currentVoiceAudio.paused) {
     try { currentVoiceAudio.pause(); } catch (e) { /* nada */ }
@@ -283,10 +333,11 @@ function announceBall(ball, onStart) {
   };
   try {
     stopCurrentVoice();
-    const audio = new Audio(`audio/${voiceDir()}/ball-${ball.num}.mp3`);
+    const audio = getVoiceAudioEl();
     currentVoiceAudio = audio;
-    audio.addEventListener('playing', start);
-    audio.addEventListener('error', fallback);
+    audio.onplaying = start;
+    audio.onerror = fallback;
+    audio.src = `audio/${voiceDir()}/ball-${ball.num}.mp3`;
     audio.play().catch(fallback);
     setTimeout(start, 1600);
   } catch (e) {
@@ -297,8 +348,11 @@ function announceBall(ball, onStart) {
 function playIntroVoice() {
   try {
     stopCurrentVoice();
-    const audio = new Audio(`audio/${voiceDir()}/intro.mp3`);
+    const audio = getVoiceAudioEl();
     currentVoiceAudio = audio;
+    audio.onplaying = null;
+    audio.onerror = () => speak('¡Suerte para todos! ¡Primera balota!');
+    audio.src = `audio/${voiceDir()}/intro.mp3`;
     audio.play().catch(() => speak('¡Suerte para todos! ¡Primera balota!'));
   } catch (e) {
     speak('¡Suerte para todos! ¡Primera balota!');
@@ -309,8 +363,11 @@ function playIntroVoice() {
 function previewVoice() {
   try {
     stopCurrentVoice();
-    const audio = new Audio(`audio/${voiceDir()}/intro.mp3`);
+    const audio = getVoiceAudioEl();
     currentVoiceAudio = audio;
+    audio.onplaying = null;
+    audio.onerror = null;
+    audio.src = `audio/${voiceDir()}/intro.mp3`;
     audio.play().catch(() => toast('No se pudo reproducir la voz.'));
   } catch (e) { /* nada */ }
 }
@@ -802,10 +859,16 @@ socket.on('connect', () => {
   if (sess && sess.roomId && sess.key) {
     socket.emit('rejoinRoom', { roomId: sess.roomId, key: sess.key }, (resp) => {
       if (!resp.ok) {
+        const lostRoom = resp.error === 'room-gone';
+        const lostPlayer = resp.error === 'player-gone';
         clearSession();
         resetLocal();
         showView('home');
-        if (resp.error !== 'room-gone' && resp.error !== 'player-gone') {
+        if (lostRoom) {
+          $('homeError').textContent = 'La sala se perdió porque el servidor se reinició. Crea una sala nueva para volver a jugar.';
+        } else if (lostPlayer) {
+          $('homeError').textContent = 'Tu lugar en esa sala ya no existe. Vuelve a entrar con el código.';
+        } else {
           $('homeError').textContent = resp.error || '';
         }
         return;
@@ -1198,7 +1261,9 @@ $('btnWinClose').addEventListener('click', () => $('winOverlay').classList.add('
 });
 
 // Desbloquear audio/voz con el primer toque (importante en iOS/Android)
-document.addEventListener('pointerdown', () => { try { ensureAudio(); } catch (e) { /* nada */ } }, { once: true });
+document.addEventListener('pointerdown', () => {
+  try { ensureAudio(); unlockVoiceAudio(); } catch (e) { /* nada */ }
+}, { once: true });
 
 // Inicial
 $('nameInput').value = localStorage.getItem('bingoName') || '';
