@@ -1163,3 +1163,31 @@ body::after { width: 380px; height: 380px; background: rgba(122, 60, 255, .4); b
     transition-duration: .01ms !important;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Estadísticas de ronda, atajos de teclado, chat y compartir
+   -------------------------------------------------------------------------- */
+.round-stats { margin-top: 10px; font-size: 13px; font-weight: 800; opacity: .92; text-align: center; }
+.win-stats { margin-top: 4px; font-size: 14px; font-weight: 700; opacity: .8; }
+.kbd-hint { font-size: 11.5px; opacity: .72; text-align: center; margin-top: 10px; line-height: 1.6; }
+.kbd-hint kbd { background: rgba(255,255,255,.15); border: 1px solid rgba(255,255,255,.25); border-radius: 5px; padding: 1px 5px; font-family: inherit; font-size: 11px; }
+
+.chat-fab { position: fixed; right: 16px; bottom: 16px; z-index: 90; width: 54px; height: 54px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: var(--accent); color: #fff; font-size: 24px; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+.chat-fab:active { transform: scale(.94); }
+.chat-badge { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--accent2); color: var(--ink); font-size: 11px; font-weight: 900; display: flex; align-items: center; justify-content: center; padding: 0 5px; }
+.chat-panel { position: fixed; right: 16px; bottom: 80px; z-index: 95; width: min(330px, calc(100vw - 24px)); height: min(440px, 62vh); background: #2b0a4e; border: 1px solid rgba(255,255,255,.18); border-radius: 18px; box-shadow: 0 16px 40px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; color: #fff; }
+.chat-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: rgba(255,255,255,.08); font-size: 14px; }
+.chat-close { background: transparent; border: none; color: #fff; font-size: 16px; cursor: pointer; padding: 4px 6px; }
+.chat-messages { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.chat-msg { display: flex; gap: 6px; align-items: baseline; font-size: 13.5px; line-height: 1.3; flex-wrap: wrap; }
+.chat-who { font-weight: 900; color: var(--accent2); }
+.chat-text { flex: 1; word-break: break-word; }
+.chat-time { font-size: 10px; opacity: .55; }
+.chat-empty { opacity: .6; font-size: 12.5px; text-align: center; padding: 8px; }
+.chat-reactions { display: flex; gap: 6px; padding: 8px 10px; flex-wrap: wrap; justify-content: center; }
+.react-btn { background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.2); border-radius: 20px; padding: 5px 10px; font-size: 15px; cursor: pointer; color: #fff; font-family: inherit; }
+.react-btn:active { transform: scale(.93); }
+.chat-form { display: flex; gap: 6px; padding: 8px 10px 10px; }
+.chat-form input { flex: 1; min-width: 0; border: 1px solid rgba(255,255,255,.25); border-radius: 10px; background: rgba(255,255,255,.1); color: #fff; padding: 8px 10px; font-size: 14px; font-family: inherit; }
+.chat-form input::placeholder { color: rgba(255,255,255,.5); }
+.chat-form .btn { padding: 8px 12px; font-size: 13px; }

@@ -9,6 +9,7 @@ const state = {
   playerKey: null,
   isHost: false,
   directOnly: false, // el creador puede elegir "solo dirigir" (sin cartones)
+  spectator: false, // está mirando la partida sin jugar (entró cuando ya había empezado)
   name: '',
   room: null, // último estado de la sala
   cards: [], // mis cartones
@@ -25,6 +26,10 @@ const state = {
 
 let myCardCount = 1;
 let createRole = true; // rol elegido al crear la sala (true = dirigir y jugar)
+
+// Para avisar de conexiones / cambios de cantor comparando con el estado anterior.
+let lastRoster = null;
+let lastHostPid = null;
 
 // Modos de juego disponibles
 const MODES = [
@@ -108,6 +113,7 @@ function resetLocal() {
   state.playerKey = null;
   state.isHost = false;
   state.directOnly = false;
+  state.spectator = false;
   state.room = null;
   state.cards = [];
   state.marked = [];
@@ -120,6 +126,9 @@ function resetLocal() {
   state.markedFlash = new Map();
   state.announcedStart = false;
   if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
+  lastRoster = null;
+  lastHostPid = null;
+  resetChat();
 }
 
 // ---------------------------------------------------------------------------
@@ -153,6 +162,8 @@ function showView(name) {
   ['home', 'lobby', 'game'].forEach((v) => $('view-' + v).classList.toggle('active', v === name));
   if (name === 'game' && state.isHost) requestWakeLock();
   else releaseWakeLock();
+  const chatFab = document.getElementById('btnChat');
+  if (chatFab) chatFab.classList.toggle('hidden', name === 'home');
 }
 
 function toast(msg) {
@@ -587,7 +598,7 @@ function syncCardsCalled() {
 function refreshMyRole() {
   if (!state.room || !socket.id) return;
   const me = state.room.players.find((p) => p.id === socket.id);
-  if (me) state.isHost = !!me.isHost;
+  if (me) { state.isHost = !!me.isHost; state.spectator = !!me.spectator; }
 }
 
 function render() {
@@ -672,7 +683,7 @@ function render() {
       li.appendChild(av);
       const tag = document.createElement('span');
       tag.className = 'role-tag' + (p.isHost ? ' host' : '');
-      tag.textContent = p.isHost ? 'CANTOR' : 'JUGADOR';
+      tag.textContent = p.isHost ? 'CANTOR' : (p.spectator ? 'ESPECTADOR' : 'JUGADOR');
       li.appendChild(document.createTextNode(p.name + ' '));
       li.appendChild(tag);
       if (p.online === false) {
@@ -686,7 +697,7 @@ function render() {
         ct.className = 'card-tag';
         ct.textContent = p.cardCount + ' cartón(es)';
         li.appendChild(ct);
-      } else if (!p.isHost || !state.directOnly) {
+      } else if (!p.spectator && (!p.isHost || !state.directOnly)) {
         const nt = document.createElement('span');
         nt.className = 'no-card-tag';
         nt.textContent = 'sin cartón';
@@ -751,7 +762,8 @@ function render() {
     $('infoCantorName').textContent = gameCantor ? gameCantor.name : '—';
     $('infoPlayers').innerHTML = r.players.filter((p) => !p.isHost).map((p) => {
       const off = p.online === false ? ' class="off"' : '';
-      const cards = p.cardCount ? `<span class="ip-cards">${p.cardCount} 🎫</span>` : '';
+      const cards = p.cardCount ? `<span class="ip-cards">${p.cardCount} 🎫</span>`
+        : (p.spectator ? '<span class="ip-cards">👀</span>' : '');
       return `<li${off}><span class="dot" style="background:${avatarColor(p.name)}"></span>${esc(p.name)}${cards}</li>`;
     }).join('') || '<li class="ip-empty">Sin jugadores</li>';
 
@@ -773,12 +785,18 @@ function render() {
 
     // Anfitrión que solo dirige: oculta sus cartones y muestra el panel de dirección
     const hostOnly = isCaller && state.directOnly;
-    $('playerPanel').classList.toggle('hidden', hostOnly);
+    const isSpectator = !!state.spectator;
+    $('playerPanel').classList.toggle('hidden', hostOnly || isSpectator);
     $('directingPanel').classList.toggle('hidden', !hostOnly);
+    $('spectatorPanel').classList.toggle('hidden', !isSpectator);
 
     // Jugador sin cartones (se reincorporó tarde): puede elegirlos aquí mismo.
-    const latePick = !state.directOnly && state.cards.length === 0;
+    const latePick = !state.directOnly && !isSpectator && state.cards.length === 0;
     $('latePick').classList.toggle('hidden', !latePick);
+
+    // Estadísticas de la ronda (tiempo y balotas hasta ganar)
+    $('roundStats').textContent = roundStatsLine();
+    $('winStats').textContent = roundStatsLine();
 
     if (isCaller) {
       if (!state.spinning) {
@@ -911,6 +929,7 @@ socket.on('connect', () => {
       state.playerKey = resp.key;
       state.isHost = !!resp.isHost;
       state.directOnly = !!resp.directOnly;
+      state.spectator = !!resp.spectator;
       state.name = resp.name || '';
       state.spinning = false;
       if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
@@ -934,7 +953,32 @@ socket.on('connect_error', () => {
   toast('⚠️ No se puede conectar al servidor. Reintentando…');
 });
 
+// Avisos: alguien se desconecta/vuelve/sale, o cambia el cantor.
+function notifyRoster(data) {
+  const players = data.players || [];
+  const cur = new Map(players.map((p) => [p.pid, p]));
+  if (lastRoster) {
+    for (const [pid, p] of cur) {
+      const old = lastRoster.get(pid);
+      if (!old) continue;
+      if (old.online && !p.online) toast(`⚠️ ${p.name} se desconectó`);
+      if (!old.online && p.online && p.id !== socket.id) toast(`↩️ ${p.name} volvió`);
+    }
+    for (const [pid, old] of lastRoster) {
+      if (!cur.has(pid)) toast(`👋 ${old.name} salió de la sala`);
+    }
+  }
+  lastRoster = cur;
+  const host = players.find((p) => p.isHost);
+  const hostPid = host ? host.pid : null;
+  if (lastHostPid !== null && hostPid !== lastHostPid && host) {
+    toast(`🎤 Ahora dirige: ${host.name}`);
+  }
+  lastHostPid = hostPid;
+}
+
 socket.on('roomUpdate', (data) => {
+  notifyRoster(data);
   state.room = data;
   refreshMyRole();
   if (state.roomId) {
@@ -1055,6 +1099,7 @@ $('btnCreate').addEventListener('click', () => {
     state.playerKey = resp.key;
     state.isHost = true;
     state.directOnly = !createRole;
+    state.spectator = false;
     state.name = name;
     saveSession();
     showView('lobby');
@@ -1075,9 +1120,12 @@ $('btnJoin').addEventListener('click', () => {
     state.playerKey = resp.key;
     state.isHost = false;
     state.directOnly = false;
+    state.spectator = !!resp.spectator;
     state.name = name;
     saveSession();
-    showView('lobby');
+    // Si la partida ya estaba en curso (espectador), ir directo a la vista de juego.
+    showView(state.room && state.room.state === 'playing' ? 'game' : 'lobby');
+    if (state.spectator) toast('👀 Entraste como espectador: la partida ya había empezado.');
     render();
   });
 });
@@ -1346,3 +1394,162 @@ fetch('/info')
   .catch(() => { /* sin información del servidor */ });
 
 showView('home');
+
+// ---------------------------------------------------------------------------
+// Chat corto y reacciones
+// ---------------------------------------------------------------------------
+let chatMessages = [];
+let chatOpen = false;
+let chatUnread = 0;
+
+function resetChat() {
+  chatMessages = [];
+  chatUnread = 0;
+  chatOpen = false;
+  const panel = $('chatPanel'); if (panel) panel.classList.add('hidden');
+  const list = $('chatMessages'); if (list) list.innerHTML = '';
+  const badge = $('chatBadge'); if (badge) { badge.classList.add('hidden'); badge.textContent = ''; }
+}
+
+function renderChat() {
+  const box = $('chatMessages');
+  if (!box) return;
+  box.innerHTML = chatMessages.map((m) => {
+    const d = new Date(m.ts || Date.now());
+    const hh = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    return `<div class="chat-msg"><span class="chat-who">${esc(m.name)}</span><span class="chat-text">${esc(m.text)}</span><span class="chat-time">${hh}</span></div>`;
+  }).join('') || '<div class="chat-empty">Aún no hay mensajes. ¡Saluda! 👋</div>';
+  box.scrollTop = box.scrollHeight;
+}
+
+function updateChatBadge() {
+  const b = $('chatBadge');
+  if (!b) return;
+  b.textContent = chatUnread > 9 ? '9+' : String(chatUnread);
+  b.classList.toggle('hidden', chatUnread === 0);
+}
+
+function setChatOpen(open) {
+  chatOpen = !!open;
+  $('chatPanel').classList.toggle('hidden', !chatOpen);
+  if (chatOpen) {
+    chatUnread = 0;
+    updateChatBadge();
+    renderChat();
+    setTimeout(() => { try { $('chatInput').focus(); } catch (e) { /* nada */ } }, 50);
+  } else {
+    try { $('chatInput').blur(); } catch (e) { /* nada */ }
+  }
+}
+
+function sendChat(text) {
+  const t = String(text || '').trim();
+  if (!t) return;
+  socket.emit('chatSend', { text: t }, (resp) => {
+    if (!resp || !resp.ok) toast((resp && resp.error) || 'No se pudo enviar el mensaje');
+  });
+}
+
+socket.on('chatLog', (msgs) => {
+  chatMessages = Array.isArray(msgs) ? msgs.slice(-60) : [];
+  renderChat();
+});
+socket.on('chatMessage', (m) => {
+  chatMessages.push(m);
+  if (chatMessages.length > 60) chatMessages = chatMessages.slice(-60);
+  renderChat();
+  if (!chatOpen) {
+    chatUnread++;
+    updateChatBadge();
+    toast(`💬 ${m.name}: ${m.text}`);
+  }
+});
+
+$('btnChat').addEventListener('click', () => setChatOpen(!chatOpen));
+$('btnChatClose').addEventListener('click', () => setChatOpen(false));
+$('chatForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const inp = $('chatInput');
+  const t = inp.value.trim();
+  if (!t) return;
+  inp.value = '';
+  sendChat(t);
+});
+document.querySelectorAll('.react-btn').forEach((b) => b.addEventListener('click', () => sendChat(b.dataset.react)));
+
+// ---------------------------------------------------------------------------
+// Estadísticas de ronda: duración y balotas hasta ganar
+// ---------------------------------------------------------------------------
+function fmtDur(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+function roundStatsLine() {
+  const r = state.room;
+  if (!r || !r.roundStartedAt) return '';
+  const ended = r.roundEndedAt || 0;
+  const dur = (ended || Date.now()) - r.roundStartedAt;
+  const balls = (r.calledNumbers || []).length;
+  return ended ? `🏁 ${fmtDur(dur)} · ${balls} balota${balls === 1 ? '' : 's'}` : `⏱ ${fmtDur(dur)}`;
+}
+setInterval(() => {
+  if (!state.room || !state.room.roundStartedAt || state.room.roundEndedAt) return;
+  if (!$('view-game').classList.contains('active')) return;
+  const el = $('roundStats');
+  if (el) el.textContent = roundStatsLine();
+}, 1000);
+
+// ---------------------------------------------------------------------------
+// Compartir enlace (Web Share / WhatsApp)
+// ---------------------------------------------------------------------------
+function shareRoomLink() {
+  if (!state.room) return;
+  const base = baseUrl() || location.origin;
+  const url = `${base}/?room=${state.room.id}`;
+  const text = `🎱 ¡Únete a mi Bingo Familiar! Sala ${state.room.id}`;
+  const wa = `https://wa.me/?text=${encodeURIComponent(text + ' ' + url)}`;
+  if (navigator.share) {
+    navigator.share({ title: 'Bingo Familiar', text, url }).catch((err) => {
+      if (err && err.name === 'AbortError') return;
+      window.open(wa, '_blank', 'noopener');
+    });
+    return;
+  }
+  window.open(wa, '_blank', 'noopener');
+}
+$('btnShareLobby').addEventListener('click', shareRoomLink);
+$('btnShareGame').addEventListener('click', shareRoomLink);
+
+// ---------------------------------------------------------------------------
+// Atajos de teclado (cantor): Espacio = sacar bolota, A = auto, Esc = cerrar
+// ---------------------------------------------------------------------------
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    $('winOverlay').classList.add('hidden');
+    $('historyModal').classList.add('hidden');
+    $('confirmModal').classList.add('hidden');
+    if (chatOpen) setChatOpen(false);
+    return;
+  }
+  const t = e.target;
+  const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  if (typing) return;
+  if (!state.isHost) return;
+  if (!$('view-game').classList.contains('active')) return;
+  if (document.querySelector('.overlay:not(.hidden)')) return;
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!$('btnDraw').disabled) $('btnDraw').click();
+  } else if (e.key === 'a' || e.key === 'A') {
+    e.preventDefault();
+    if (!$('btnAuto').disabled) $('btnAuto').click();
+  }
+});
+
+// PWA: service worker mínimo (permite "Instalar app" en el navegador)
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* sin SW */ });
+  });
+}
