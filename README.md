@@ -1,75 +1,81 @@
 # 🎱 Bingo Familiar
 
-Un bingo para jugar en familia, **cada quien desde su propio celular, tablet o computador**, conectados por la misma red Wi-Fi. Sin internet, sin cuentas y sin instalar nada en los celulares.
+Bingo multijugador para jugar en familia: **cada quien desde su celular, tablet o computador**, con narración por voz, 7 modos de juego, chat y estadísticas.
 
-## Cómo funciona
+Hay **dos formas de usarlo**:
 
-- Una **computadora** (normalmente esta) hace de *servidor*: ejecuta el juego.
-- Los demás abren una dirección en el navegador de su celular y juegan desde ahí.
-- Todo se sincroniza en **tiempo real**: cuando sale una bola, todos la ven y la escuchan al instante.
+| | 🌍 En línea (Render) | 🏠 En red local (esta Mac) |
+|---|---|---|
+| Dirección | **https://bingo-familiar-co.onrender.com** | http://localhost:3000 · http://Bingo.local:3000 |
+| Depende de | la nube (siempre disponible) | que esta Mac esté encendida |
+| Requisitos | internet | misma red Wi‑Fi |
+| Nota | plan gratuito: se duerme tras 15 min sin uso (despierta en ≈1 min) | autoarranque al iniciar sesión |
 
-## Requisitos (solo en la computadora servidor)
+Repositorio: **https://github.com/Qchainq/bingo-familiar**
 
-- Tener **Node.js** instalado (ya está en esta computadora).
-- Todos los dispositivos conectados a la **misma red Wi-Fi**.
+---
 
-## Arrancar el juego (2 pasos)
+## 🌍 En línea (recomendado para la familia)
 
-### 1. Instalar dependencias (solo la primera vez)
+Abre **https://bingo-familiar-co.onrender.com** en el PC del cantor y en los celulares. No hace falta tener la Mac encendida.
+
+- Está desplegado en **Render** (plan gratuito), con HTTPS y WebSocket.
+- El plan gratuito **duerme el servicio tras 15 minutos sin uso**: la primera visita después de un rato tarda **≈1 minuto** en despertar (el enlace no cambia y Render muestra una pantalla de espera). **Durante la partida no se duerme**, porque la actividad WebSocket cuenta como tráfico.
+- Al cambiar el código hay que pulsar **Manual Deploy → Deploy latest commit** en el panel de Render (el repo se conectó como *Public Git repository*, así que no despliega solo con `git push`).
+
+## 🏠 En red local (sin internet)
+
+- La **Mac servidor** (esta computadora) ejecuta el juego; los demás se conectan por la misma Wi‑Fi.
+- Direcciones al arrancar: `http://localhost:3000`, `http://Bingo.local:3000` (Bonjour, iPhone/Mac) y `http://<IP-LAN>:3000`.
+- En la pantalla del anfitrión hay un **código QR** para entrar sin escribir nada.
+- **Autoarranque** (`~/Library/LaunchAgents/`):
+  - `com.bingofamiliar.server.plist` → lanza `node server.js` al iniciar sesión y lo reinicia si se cae.
+  - `com.bingofamiliar.awake.plist` → ejecuta `caffeinate -i` para que la Mac no se duerma.
+- **Túnel de Tailscale** (respaldo, mientras la Mac esté encendida): **https://bingo.tail8f72db.ts.net** (Funnel activo).
+- Ver estado: `launchctl print gui/$(id -u)/com.bingofamiliar.server` · logs en `/tmp/bingo-server.log` · reiniciar: `launchctl kickstart -k gui/$(id -u)/com.bingofamiliar.server`.
+
+### Arrancar en local desde cero
 
 ```bash
-npm install
+npm install      # dependencias
+npm run build    # minifica (esbuild) y genera los .br de Brotli
+npm start        # servidor en el puerto 3000 (o el de la variable PORT)
 ```
 
-### 2. Iniciar el servidor
+- Requiere **Node.js** (probado con v20+).
+- `PORT` es opcional (por defecto 3000); en la nube la plataforma lo inyecta.
+- `npm run build` = esbuild → `app.min.js`, `style.min.css`, `vendor/qrcode.min.js` + `scripts/build-br.js` (version .br).
+- Endpoint de salud: `GET /healthz` → `ok`.
 
-```bash
-npm start
-```
+---
 
-Al arrancar, la pantalla muestra algo como:
+## 🎮 Cómo se juega
 
-```
-🎱  BINGO FAMILIAR  🎱
-================================
-Abre ESTE dispositivo (el cantor) en:
-  http://localhost:3000
+1. **Crear la sala (solo uno, el cantor)** — *"Crear la sala (ser anfitrión)"*, nombre, rol y **Crear sala**:
+   - **Dirigir y jugar** 🎫: saca las bolas y además juega con sus cartones.
+   - **Solo dirigir** 🎤: solo saca las bolas.
+   Aparece un **código de 4 caracteres** (ej. `F4K7`).
+2. **Unirse** — Los demás escriben su nombre y el código (o entran por el **QR** / enlace `?room=CODIGO`).
+3. **Elegir cartones** — Cada jugador elige **1 a 4** y toca *Guardar cartones*.
+4. **Elegir modo y voz (el cantor)** — En el lobby.
+5. **Comenzar** — *"¡Comenzar el juego!"*. Si falta algún jugador conectado por elegir cartones, el cantor ve el aviso con los nombres; puede **quitar** a quien ya no esté jugando con la **✕** de su nombre.
+6. **Sacar bolas** — El cantor:
+   - **Manual:** *"Sacar bola"* (o barra espaciadora).
+   - **Automático:** *"Sorteo automático"* con ritmo 🐢 Lento / ⚖️ Normal / ⚡ Rápido. Se detiene solo al completar el objetivo final del modo.
+   - Todos ven la balota girar y luego revelarse; **la voz solo suena en el dispositivo del cantor**.
+7. **Marcar** — Toca los números que ya salieron. Los que faltan aparecen apagados.
+8. **¡Premio!** — Se detecta solo: tarjeta con el premio y el ganador, fanfarria, confeti y la voz. Botón extra: *"¡Cantar mi jugada!"*.
+9. **Nueva ronda** — *"Reiniciar / nueva ronda"* (vuelve al lobby; los cartones se eligen de nuevo).
 
-Y los demás dispositivos (misma Wi-Fi) en:
-  http://192.168.18.214:3000
-O con el nombre fácil (iPhone y Mac):
-  http://MacBook-Pro-de-Eduardo.local:3000
-================================
-```
+### Roles y estados
 
-- En la **computadora cantor**, abre `http://localhost:3000`.
-- En **cada celular/tablet** hay tres formas de entrar (sin escribir la IP):
-  1. **Escaneando el código QR** — En la sala (lobby) aparece un código QR: ábrelo con la cámara del celular y entrarás directo a la sala, sin escribir nada.
-  2. **Con el nombre fácil** — En iPhone o Mac puedes abrir `http://<nombre-de-la-computadora>.local:3000` (aparece en la pantalla al arrancar). Funciona por Bonjour, sin internet.
-  3. **Con la IP** — `http://192.168.18.214:3000` (la dirección que aparezca en tu pantalla, no necesariamente esa).
+| Rol | Qué hace |
+|---|---|
+| 🎤 **Cantor** | Crea la sala, elige modo y voz, saca las bolas, reinicia la ronda. Puede **dirigir y jugar** o **solo dirigir**. |
+| 🎫 **Jugador** | Elige cartones y marca los números. |
+| 👀 **Espectador** | Entra con el código cuando la partida ya empezó. Ve la partida en vivo (balotas, progreso, chat, ganador) pero no marca ni reclama. En la siguiente ronda (al volver al lobby) puede elegir cartones y pasa a jugar. |
 
-## Cómo jugar
-
-1. **Crear la sala (solo uno)** — La persona que dirigirá toca **"Crear la sala (ser anfitrión)"**, escribe su nombre, elige su rol y toca **"Crear sala"**. Tiene dos opciones:
-   - **Dirigir y jugar** 🎫: sacas las bolas y además juegas con tus propios cartones.
-   - **Solo dirigir** 🎤: solo sacas las bolas y presentas el juego, sin cartones.
-   Aparece un código de 4 letras/números, por ejemplo `F4K7`.
-2. **Unirse** — Los demás escriben su nombre y el mismo código, y tocan **"Unirme a la sala"**. (Esta es la opción principal que ven al abrir la página.)
-3. **Elegir cartones** — Cada jugador elige cuántos cartones quiere (1 a 4) y toca **"Guardar cartones"**.
-4. **Elegir el modo (el cantor)** — En el lobby, el cantor toca el modo de juego: Línea, Doble línea, Cartón lleno, Línea + Cartón lleno, Cuatro esquinas, Marco o La X.
-5. **Comenzar** — El cantor toca **"¡Comenzar el juego!"**.
-   > ⚠️ El juego **no empieza si algún jugador aún no eligió sus cartones**: el cantor verá un aviso con los nombres que faltan. Al comenzar, la voz anuncia *"¡Suerte para todos! ¡Sale la primera balota!"*.
-6. **Sacar bolas** — El cantor puede hacerlo de dos formas:
-   - **Manual:** tocando **"Sacar bola"** cada vez.
-   - **Automático:** tocando **"Sorteo automático"**, para que las balotas salgan solas a intervalos aleatorios (como una tómbola real). El cantor elige el ritmo: **🐢 Lento**, **⚖️ Normal** o **⚡ Rápido**. Se detiene solo cuando alguien completa el objetivo final del modo, o cuando el cantor toca **"Detener sorteo"**.
-   El panel del cantor muestra las **últimas balotas** y el progreso (cuántas quedan). Todos ven cada bola **girar** en pantalla (como una tómbola) antes de revelarse, y escuchan la voz que la dice.
-7. **Marcar** — Cada jugador toca los números de su cartón que van saliendo. Los números que aún no salen aparecen apagados y no se pueden marcar. Si te reincorporas a una partida ya empezada y no tenías cartones, la app te deja elegirlos en el momento.
-8. **¡Premio!** — Al completar el objetivo del modo (línea, doble línea, esquinas, marco, la X o cartón lleno), el juego lo detecta solo: muestra una tarjeta con el **premio** y el **nombre del ganador** (ej. *"¡Eduardo!"*), suena una fanfarria, cae confeti y una **voz anuncia quién ganó**. El jugador también puede tocar el botón **"¡Cantar mi jugada!"**.
-9. **Nueva ronda** — El cantor toca **"Reiniciar / nueva ronda"**.
-
-## Modos de juego
-
-Antes de empezar, el cantor elige el modo en el lobby. Todos los ven:
+### Modos
 
 | Modo | En qué consiste |
 |---|---|
@@ -81,43 +87,110 @@ Antes de empezar, el cantor elige el modo en el lobby. Todos los ven:
 | 🖼️ **Marco** | Gana quien complete el borde del cartón. |
 | ❌ **La X** | Gana quien complete las dos diagonales. |
 
-## Los dos roles
+### El cartón
 
-| Rol | Qué hace |
-|---|---|
-| 🎤 **Cantor (creador)** | Crea la sala y puede elegir **dirigir y jugar**, o **solo dirigir**. Saca las bolas (manual o con sorteo automático), ve el historial y reinicia la partida. |
-| 🎫 **Jugador** | Elige sus cartones y marca los números. |
+Cartón clásico **5×5** con **B · I · N · G · O** (75 bolas, centro **GRATIS**):
 
-## El cartón
+- **B** → 1–15 · **I** → 16–30 · **N** → 31–45 · **G** → 46–60 · **O** → 61–75
 
-Cartón clásico **5×5** con las letras **B · I · N · G · O**:
+Los cartones se generan con `crypto.randomInt` (Fisher‑Yates). **No se repiten cartones dentro de una sala** y el orden de las balotas es una permutación aleatoria sin sesgo. La app **no favorece a nadie**.
 
-- **B** → 1 a 15
-- **I** → 16 a 30
-- **N** → 31 a 45 (centro **GRATIS** ★)
-- **G** → 46 a 60
-- **O** → 61 a 75
+---
 
-Son **75 bolas** en total.
+## 🎙️ Las 8 voces
 
-## Preguntas frecuentes
+El cantor elige la voz en el lobby y puede escucharla con **🔊 Probar voz**. Todas son **neuronales en español**, pregeneradas (audio offline):
 
-**No veo la dirección `http://192.168...`** — Reinicia el servidor; al arrancar siempre lista las direcciones disponibles. Si no aparece ninguna, revisa que la computadora esté conectada a la Wi-Fi.
+| Voz | Acento | Género |
+|---|---|---|
+| 🇨🇴 Salomé | Colombiana | Femenina |
+| 🇨🇴 Gonzalo | Colombiano | Masculina |
+| 🇲🇽 Dalia | Mexicana | Femenina |
+| 🇲🇽 Jorge | Mexicano | Masculina |
+| 🇪🇸 Elvira | Española | Femenina |
+| 🇪🇸 Álvaro | Español | Masculina |
+| 🇦🇷 Elena | Argentina | Femenina |
+| 🇦🇷 Tomás | Argentino | Masculina |
 
-**Desde el celular no carga la página** — Asegúrate de que el celular esté en la **misma red Wi-Fi** que la computadora. Si el router tiene "aislamiento de clientes / AP isolation" activado, desactívalo o usa la red de invitados.
+- Audios en `public/audio/<voz>/`: `ball-1…75.mp3` + `intro.mp3` (76 por voz).
+- Se reproducen con **Web Audio API** (el mismo AudioContext del pitido: funciona en iPhone aunque no toques la pantalla) con respaldo `<audio>` y, por último, la voz del sistema (`speechSynthesis`).
+- **Solo suena en el dispositivo del cantor**; los celulares de los jugadores no hablan.
+- Mientras el cantor juega, la app pide **Wake Lock** para que la pantalla no se apague.
 
-**La voz no suena en un celular** — Activa el volumen y, si es iPhone, desactiva el modo silencio. La voz usa el idioma español del dispositivo.
+---
 
-**Se me bloqueó el teléfono y me sacó del juego** — Ya no pasa: al bloquearse, quedas en la sala como *"desconectado"* y al desbloquear **te reincorporas automáticamente** con tus cartones y marcas intactas. Si se cerró la página, solo vuelve a abrir la dirección y entrarás de nuevo a tu sala.
+## 🧩 Extras
 
-**Se cayó el cantor** — Si el que dirige se desconecta, el rol de cantor **pasa automáticamente** a otro jugador conectado, y si nadie queda conectado, el primero que regrese toma el rol. El juego nunca queda "atorado".
+- 💬 **Chat corto y reacciones** (botón flotante): mensajes (máx. 120 caracteres, últimos 60) y reacciones 👏 🎉 😂 ❤️ ¡BINGO!.
+- 📤 **Compartir enlace** (lobby y juego): menú de compartir del móvil o WhatsApp → `…/?room=CODIGO`.
+- 🔔 **Avisos**: *"X se desconectó"*, *"X volvió"*, *"X salió"*, *"🎤 Ahora dirige: X"*.
+- ⏱ **Estadísticas de ronda**: cronómetro en vivo y, al ganar, *"🏁 2:30 · 38 balotas"*.
+- 👀 **Espectadores** (ver arriba).
+- 🚪 **Salir** desde cualquier pantalla (botón en el lobby y en la barra del juego).
+- ✕ **Quitar jugadores** desde el lobby (solo el cantor; pide confirmación).
+- 🔁 **Reconexión**: si el móvil se bloquea y vuelve, se reincorpora con sus cartones y marcas.
+- 👑 **Cantor**: si se desconecta, el rol pasa temporalmente a otro; **cuando el creador vuelve, recupera el rol**. Si el creador sale con 🚪, el rol queda para el nuevo cantor.
+- ⏳ **Si la sala se pierde** (p. ej. reinicio de Render), la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
+- ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = sorteo automático · `Esc` = cerrar modales/chat.
+- 📱 **PWA**: `manifest.webmanifest` + iconos 192/512 + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
+- 📋 Historial de balotas, pantalla completa, copiar código, QR, confeti, fanfarria.
+- ⚡ Rendimiento: gzip/Brotli, caché inmutable con versión (`?v=`), CSS inline, SVG favicon, qrcode en `requestIdleCallback`, ETag 304.
 
-**Quiero salir de la sala** — En el lobby toca **"Salir de la sala"** para que no te vuelva a conectar automáticamente.
+---
 
-**Quiero jugar con gente de otra casa** — Esta versión funciona en red local. Para jugar por internet haría falta publicarla en línea (otra configuración).
+## ❓ Preguntas frecuentes
 
-## Archivos
+**La primera visita en línea tarda ~1 min** — Es el plan gratuito de Render despertando tras 15 min sin uso. Durante el juego no se duerme. Si quieres evitarlo: un ping periódico (p. ej. GitHub Actions o cron-job.org cada 10 min) consume casi las 750 h/mes de instancia.
 
-- `server.js` — servidor y lógica del juego (salas, cartones, bolas, premios).
-- `public/` — interfaz web (HTML, estilos y lógica del cliente).
-- `package.json` — configuración y comando de arranque.
+**La voz no suena en el móvil del cantor** — Toca una vez la pantalla (desbloquea el audio); en iPhone desactiva el modo silencio. La voz ya se reproduce por el AudioContext del pitido. Si el móvil se apaga solo, la app pide Wake Lock mientras el cantor está en partida.
+
+**Se me bloqueó el teléfono y me sacó del juego** — Quedas como *"desconectado"*; al volver te reincorporas automáticamente con cartones y marcas. Si eras el creador de la sala, recuperas el rol de cantor.
+
+**Se cayó el cantor** — El rol pasa al siguiente jugador conectado (no a un espectador, salvo que no quede nadie más). El creador lo recupera al reconectar.
+
+**Entré con el código y la partida ya había empezado** — Entras como **espectador**. Espera a que el cantor reinicie la ronda: en el lobby podrás elegir cartones y jugar.
+
+**Quiero jugar con gente de otra casa** — Usa el enlace en línea: **https://bingo-familiar-co.onrender.com** (no hace falta Wi‑Fi común ni Tailscale).
+
+**No veo la dirección `192.168…`** — Reinicia el servidor local; al arrancar lista las IP. Revisa que la Mac esté conectada a la Wi‑Fi.
+
+**Desde el celular no carga la página local** — Debe estar en la **misma Wi‑Fi**. Si el router tiene *AP isolation*, desactívalo.
+
+**¿Se pueden crear varias salas a la vez?** — Sí, cada sala es independiente. Un mismo navegador, eso sí, guarda una sola sesión: si estás en una sala, toca 🚪 salir para crear otra.
+
+**¿Cuántos jugadores?** — Sin límite programado (en la práctica, decenas; lo normal en familia: 5–20). Cada jugador 1–4 cartones.
+
+---
+
+## 🚀 Despliegue (Render)
+
+- `render.yaml` (Blueprint): servicio **bingo-familiar-co**, `runtime: node`, **plan free**, región **virginia**; build `npm install --include=dev && npm run build`; start `npm start`; health check `/healthz`.
+- URL: **https://bingo-familiar-co.onrender.com** (el nombre `bingo-familiar` ya estaba tomado por otro proyecto).
+- Tras un `git push`: **Manual Deploy → Deploy latest commit** (no hay auto‑deploy porque el repo se conectó como público).
+- Límites del plan gratis: 750 h de instancia/mes, 512 MB RAM, 0.1 CPU, se duerme a los 15 min sin tráfico, **el sistema de archivos es efímero** y Render puede reiniciar el servicio cuando quiera.
+- **Las salas viven en memoria**: si Render reinicia en mitad de una partida, se pierde (la app lo avisa). No hay base de datos.
+
+## 📁 Estructura
+
+```
+server.js                 Servidor Express + Socket.IO (salas, cartones, bolas, premios, chat)
+public/index.html         Interfaz (HTML; el CSS se incrusta al servirla)
+public/style.css          Estilos (+ style.min.css)
+public/app.js             Lógica del cliente (+ app.min.js)
+public/audio/<voz>/       76 audios por voz (75 balotas + intro), 8 voces
+public/vendor/            socket.io.min.js · qrcode.min.js
+public/manifest.webmanifest, sw.js, icon-192.png, icon-512.png, favicon.svg, favicon.ico, apple-touch-icon.png
+scripts/build-br.js       Genera los .br (Brotli) al hacer npm run build
+render.yaml               Blueprint de Render
+package.json              Dependencias y scripts (start, build)
+```
+
+### Dependencias
+
+- **Producción:** `express`, `socket.io`, `compression`
+- **Desarrollo:** `esbuild` (minificar), `socket.io-client` (pruebas)
+
+### API de eventos (Socket.IO, resumen)
+
+`createRoom`, `joinRoom`, `rejoinRoom`, `leaveRoom`, `setCards`, `setGameMode`, `setVoice`, `startGame`, `drawBall`, `toggleAutoDraw`, `setAutoSpeed`, `markCell`, `claimBingo`, `resetGame`, `kickPlayer`, `chatSend`
+→ Emite: `roomUpdate`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `chatLog`, `chatMessage`, `youWereRemoved`.
