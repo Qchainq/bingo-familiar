@@ -1094,11 +1094,20 @@ document.addEventListener('fullscreenchange', () => {
   });
 });
 
-$('btnLeave').addEventListener('click', () => {
+function leaveRoomNow() {
   socket.emit('leaveRoom', {});
   clearSession();
   resetLocal();
   showView('home');
+}
+$('btnLeave').addEventListener('click', leaveRoomNow);
+// Salir también desde la partida (si no, un jugador reenganchado a una partida
+// en curso quedaba atrapado en la vista de juego sin forma de crear otra sala).
+$('btnLeaveGame').addEventListener('click', () => {
+  const msg = state.isHost
+    ? '¿Salir de la sala? Si eres el cantor, el rol pasará a otro jugador.'
+    : '¿Salir de la sala?';
+  if (window.confirm(msg)) leaveRoomNow();
 });
 
 // Quitar jugadores del lobby (solo el cantor).

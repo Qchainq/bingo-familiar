@@ -350,6 +350,18 @@ body::after { width: 380px; height: 380px; background: rgba(122, 60, 255, .4); b
 }
 .fullscreen-btn:active { transform: scale(.92); }
 .fullscreen-btn.fs-active { background: rgba(255, 184, 0, .25); border-color: var(--accent2); }
+.leave-game-btn {
+  width: 40px; height: 40px;
+  border: 2px solid rgba(255,255,255,.3);
+  border-radius: 12px;
+  background: rgba(255,255,255,.12);
+  color: #fff;
+  font-size: 17px;
+  cursor: pointer;
+  transition: all .15s ease;
+  flex-shrink: 0;
+}
+.leave-game-btn:active { transform: scale(.92); background: rgba(255,255,255,.25); }
 
 .status-line { font-size: 13px; opacity: .9; margin-top: 3px; }
 .ball-history-trigger {
