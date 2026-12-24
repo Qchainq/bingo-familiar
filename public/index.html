@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#2b0a4e" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Bingo" />
+  <title>🎱 Bingo Familiar</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=__V__" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=__V__" />
+  <link rel="alternate icon" type="image/x-icon" href="favicon.ico?v=__V__" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=__V__" />
+  <script>window.__BINGO_V__="__V__";</script>
+  <link rel="stylesheet" href="style.min.css?v=__V__" />
+</head>
+<body>
+  <!-- Decoración de fondo: balotas flotantes -->
+  <div class="bg-deco" aria-hidden="true">
+    <span></span><span></span><span></span><span></span><span></span><span></span>
+    <span></span><span></span><span></span><span></span><span></span><span></span>
+  </div>
+
+  <!-- Pantalla: Inicio -->
+  <section id="view-home" class="view active">
+    <div class="home-wrap">
+      <!-- Columna 1: marca e instrucciones -->
+      <div class="home-left">
+        <header class="hero">
+          <div class="hero-balls">
+            <span class="mini-ball mb-b">B</span>
+            <span class="mini-ball mb-i">I</span>
+            <span class="mini-ball mb-n">N</span>
+            <span class="mini-ball mb-g">G</span>
+            <span class="mini-ball mb-o">O</span>
+          </div>
+          <h1 class="title">Bingo<span>Familiar</span></h1>
+          <p class="subtitle">El clásico juego de la familia, ahora en todos tus dispositivos.</p>
+        </header>
+
+        <div class="howto">
+          <div class="step"><span>1</span> Alguien crea la sala</div>
+          <div class="step"><span>2</span> Los demás se unen con el código</div>
+          <div class="step"><span>3</span> Salen las bolas y ¡a jugar!</div>
+        </div>
+      </div>
+
+      <!-- Columna 2: unirse a la sala -->
+      <div class="home-center">
+        <div class="center-art" aria-hidden="true">
+          <svg viewBox="0 0 190 84" width="190" height="84">
+            <defs>
+              <pattern id="bgrid" width="12" height="12" patternUnits="userSpaceOnUse">
+                <rect x="2" y="2" width="8" height="8" rx="2" fill="#cfc1ff"/>
+              </pattern>
+            </defs>
+            <g transform="rotate(-10 62 46)">
+              <rect x="22" y="10" width="54" height="64" rx="7" fill="#f6f2ff" stroke="#4a1db8" stroke-width="3"/>
+              <rect x="29" y="17" width="40" height="50" fill="url(#bgrid)"/>
+            </g>
+            <g transform="rotate(9 112 46)">
+              <rect x="86" y="8" width="54" height="64" rx="7" fill="#fff" stroke="#4a1db8" stroke-width="3"/>
+              <rect x="93" y="15" width="40" height="50" fill="url(#bgrid)"/>
+            </g>
+            <circle cx="104" cy="52" r="17" fill="#ff2d9a" stroke="#fff" stroke-width="3"/>
+            <text x="104" y="58" text-anchor="middle" font-size="19" font-weight="900" fill="#fff">B</text>
+            <g stroke="#ffb800" stroke-width="4" stroke-linecap="round">
+              <line x1="8" y1="30" x2="16" y2="26"/>
+              <line x1="10" y1="68" x2="18" y2="64"/>
+              <line x1="168" y1="30" x2="176" y2="26"/>
+              <line x1="166" y1="68" x2="174" y2="64"/>
+            </g>
+          </svg>
+        </div>
+
+        <div class="field">
+          <label for="nameInput">Tu nombre</label>
+          <input id="nameInput" type="text" maxlength="20" placeholder="Jugador" autocomplete="off" />
+        </div>
+
+        <div class="field">
+          <label for="codeInput">Código de la sala</label>
+          <input id="codeInput" type="text" maxlength="4" placeholder="EJ. F4K7" autocomplete="off" />
+        </div>
+
+        <button id="btnJoin" class="btn btn-secondary btn-big">👥 Unirme a la sala</button>
+        <p class="join-hint">Pide el código a quien creó la sala.</p>
+        <p id="serverHint" class="server-hint hidden"></p>
+
+        <div class="divider"><span>¿vas a dirigir tú?</span></div>
+
+        <button type="button" id="btnShowCreate" class="btn btn-outline btn-big">🎤 Crear la sala (ser anfitrión)</button>
+
+        <!-- Crear/dirigir: oculto hasta que alguien quiera ser anfitrión -->
+        <div id="createSection" class="create-card hidden">
+          <div class="create-head">
+            <span class="create-icon">🎤</span>
+            <div class="create-head-text">
+              <strong>Crear sala</strong>
+              <small>Serás quien dirige el sorteo</small>
+            </div>
+          </div>
+
+          <div class="role-select" id="roleSelect">
+            <button type="button" class="role-opt active" data-play="true">
+              <span class="role-emoji">🎫</span>
+              <span class="role-label">Dirigir y jugar</span>
+            </button>
+            <button type="button" class="role-opt" data-play="false">
+              <span class="role-emoji">🎤</span>
+              <span class="role-label">Solo dirigir</span>
+            </button>
+          </div>
+
+          <button id="btnCreate" class="btn btn-primary btn-big">Crear sala</button>
+        </div>
+
+        <p id="homeError" class="error"></p>
+      </div>
+
+      <!-- Columna 3: escanear y jugar -->
+      <div class="home-right qr-panel">
+        <h2 class="qr-panel-title">🔳 Escanea y juega</h2>
+        <div class="qr-box qr-home hidden" id="qrHomeWrap">
+          <div id="qrHomeBox" class="qr-img qr-img-sm"></div>
+        </div>
+        <p class="qr-net">📶 Accede desde otros dispositivos en la misma red local.</p>
+        <p class="qr-caption">Apunta con la cámara y entrarás directo a la sala.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pantalla: Lobby -->
+  <section id="view-lobby" class="view">
+    <header class="topbar lobby-topbar">
+      <h2>Sala</h2>
+      <div class="code-box">
+        <span id="lobbyCode" class="code-badge"></span>
+        <button id="btnCopyCode" class="copy-btn" title="Copiar código">⧉</button>
+      </div>
+      <div class="topbar-right">
+        <span class="status-chip"><span class="status-dot"></span>Sala activa</span>
+        <button class="fullscreen-btn" title="Pantalla completa">⛶</button>
+      </div>
+    </header>
+    <div class="lobby-wrap">
+      <p class="lobby-hint">Comparte el código con tu familia. Cada quien lo escribe en su dispositivo.</p>
+
+      <div class="lobby-grid">
+        <!-- Columna 1: marca e información -->
+        <div class="lobby-col lobby-brand">
+          <header class="hero lobby-hero">
+            <div class="hero-balls">
+              <span class="mini-ball mb-b">B</span>
+              <span class="mini-ball mb-i">I</span>
+              <span class="mini-ball mb-n">N</span>
+              <span class="mini-ball mb-g">G</span>
+              <span class="mini-ball mb-o">O</span>
+            </div>
+            <h1 class="title">Bingo<span>Familiar</span></h1>
+            <p class="subtitle">El clásico juego de la familia, ahora en todos tus dispositivos.</p>
+          </header>
+
+          <ul class="lobby-info">
+            <li><span class="li-ico">👥</span> Sala: <strong id="lobbyInfoSala">—</strong></li>
+            <li><span class="li-ico">👥</span> Jugadores: <strong id="lobbyInfoJugadores">0</strong></li>
+            <li><span class="li-ico">🎤</span> Dirige: <strong id="lobbyInfoDirige">—</strong><span class="cantor-badge">CANTOR</span></li>
+          </ul>
+
+          <div class="lobby-balls-deco" aria-hidden="true">
+            <span class="lball l1">B 12</span>
+            <span class="lball l2"></span>
+            <span class="lball l3"></span>
+            <span class="lball l4"></span>
+          </div>
+        </div>
+
+        <!-- Columna 2: QR + jugadores -->
+        <div class="lobby-col lobby-center">
+          <div class="qr-join hidden" id="qrWrap">
+            <h2 class="qr-title">📷 Escanea y únete</h2>
+            <div class="qr-img-wrap"><div id="qrBox" class="qr-img"></div></div>
+            <div class="qr-code-row">Código de la sala <span id="qrCodeText" class="qr-code-chip"></span></div>
+            <p id="qrCaption" class="qr-caption">Apunta con la cámara y entrarás directo.</p>
+          </div>
+
+          <div class="players-block">
+            <h2 class="players-title">👥 Jugadores en la sala</h2>
+            <p class="cantor-line">🎤 Cantor: <strong id="lobbyCantorName">—</strong></p>
+            <ul id="playerList" class="player-list"></ul>
+          </div>
+        </div>
+
+        <!-- Columna 3: modo, cartones y comenzar -->
+        <div class="lobby-col lobby-right">
+          <div class="card-box" id="modeBox">
+            <h2 class="lobby-section-title">🎯 Modo de juego</h2>
+            <p class="mode-sub">Elige el patrón del juego (lo define el cantor antes de empezar).</p>
+            <div id="modeSelect" class="mode-select"></div>
+            <p id="modeInfo" class="mode-info"></p>
+          </div>
+
+          <div class="card-box" id="voiceBox">
+            <h2 class="lobby-section-title">🎙️ Voz de la narración</h2>
+            <p class="mode-sub">Elige quién cantará las balotas. Solo suena en el dispositivo del cantor.</p>
+            <div id="voiceSelect" class="voice-select"></div>
+            <button id="btnVoiceTest" type="button" class="btn btn-secondary btn-voice-test">🔊 Probar voz</button>
+            <p id="voiceInfo" class="mode-info"></p>
+          </div>
+
+          <div class="card-box" id="cardsBox">
+            <label>¿Cuántos cartones quieres? <small>(opcional, 1 a 4)</small></label>
+            <div class="card-count" id="cardCount">
+              <button class="count-btn" data-delta="-1">−</button>
+              <span id="cardCountValue">1</span>
+              <button class="count-btn" data-delta="1">+</button>
+            </div>
+            <button id="btnSetCards" class="btn btn-secondary">Guardar cartones</button>
+            <p id="cardsSaved" class="saved-note"></p>
+          </div>
+
+          <div class="card-box" id="hostOnlyNote">
+            <div class="host-only-note">
+              <span class="host-only-emoji">🎤</span>
+              <p><strong>Estás dirigiendo el juego.</strong><br />Tú sacarás las bolas; no tendrás cartones.</p>
+            </div>
+          </div>
+
+          <div id="hostControls" class="host-controls hidden">
+            <button id="btnStart" class="btn btn-primary btn-big">▶️ ¡Comenzar el juego!</button>
+          </div>
+          <p id="waitingNote" class="waiting-note">Esperando a que el cantor comience…</p>
+        </div>
+      </div>
+
+      <p id="lobbyError" class="error"></p>
+
+      <button id="btnLeave" class="btn btn-ghost">🚪 Salir de la sala</button>
+    </div>
+  </section>
+
+  <!-- Pantalla: Juego -->
+  <section id="view-game" class="view">
+    <header class="topbar">
+      <div>
+        <h2>Sala</h2>
+        <p id="gameStatus" class="status-line"></p>
+      </div>
+      <div class="code-box">
+        <span id="gameCode" class="code-badge"></span>
+        <button id="btnCopyCodeGame" class="copy-btn" title="Copiar código">⧉</button>
+      </div>
+      <div class="ball-history-trigger" id="btnHistory">📋 <span id="calledCount">0</span>/75</div>
+      <button class="fullscreen-btn" title="Pantalla completa">⛶</button>
+    </header>
+
+    <div id="gameModeBanner" class="mode-banner">
+      <span class="mode-banner-emoji" id="gameModeEmoji">🎯</span>
+      <span class="mode-banner-text">Modo: <strong id="gameModeName">—</strong></span>
+      <span class="mode-banner-desc" id="gameModeDesc"></span>
+    </div>
+
+    <div id="winnerStrip" class="winner-strip hidden"></div>
+
+    <div class="game-layout" id="gameLayout">
+      <!-- Panel del cantor -->
+      <aside id="callerPanel" class="caller-panel hidden">
+        <div class="current-ball-box">
+          <div class="current-ball-label">Última bola</div>
+          <div id="currentBallBig" class="current-ball-big">–</div>
+        </div>
+        <button id="btnDraw" class="btn btn-primary btn-big">🎲 Sacar bola</button>
+        <button id="btnAuto" class="btn btn-auto">▶️ Sorteo automático</button>
+        <div class="speed-select" id="speedSelect">
+          <button type="button" class="speed-btn" data-speed="lento">🐢 Lento</button>
+          <button type="button" class="speed-btn active" data-speed="normal">⚖️ Normal</button>
+          <button type="button" class="speed-btn" data-speed="rapido">⚡ Rápido</button>
+        </div>
+        <button id="btnReset" class="btn btn-ghost">🔄 Reiniciar / nueva ronda</button>
+      </aside>
+
+      <!-- Panel del jugador -->
+      <main id="playerPanel" class="player-panel">
+        <div id="ballBanner" class="ball-banner hidden">
+          <span id="ballBannerLetter" class="ball-banner-letter"></span>
+          <span id="ballBannerNum" class="ball-banner-num"></span>
+        </div>
+        <div class="card-box late-pick hidden" id="latePick">
+          <label>🎫 Elige tus cartones para unirte a la partida <small>(1 a 4)</small></label>
+          <div class="card-count" id="lateCardCount">
+            <button class="count-btn" data-delta="-1">−</button>
+            <span id="lateCardCountValue">1</span>
+            <button class="count-btn" data-delta="1">+</button>
+          </div>
+          <button id="btnLateSetCards" class="btn btn-secondary">Elegir cartones</button>
+        </div>
+        <div id="cardsArea" class="cards-area"></div>
+        <button id="btnClaim" class="btn btn-bingo btn-big">🎉 ¡Cantar mi jugada!</button>
+      </main>
+
+      <!-- Panel del anfitrión que solo dirige -->
+      <main id="directingPanel" class="directing-panel hidden">
+        <div class="directing-card">
+          <span class="directing-emoji">🎤</span>
+          <h3>Estás dirigiendo el sorteo</h3>
+          <p>Saca las bolas (manual o automático) y avisa a todos. Los jugadores marcan sus cartones desde sus dispositivos.</p>
+        </div>
+      </main>
+
+      <!-- Panel de información: últimas balotas, progreso y jugadores -->
+      <aside id="infoPanel" class="info-panel">
+        <div class="info-card">
+          <div class="info-label">🎱 Últimas balotas</div>
+          <div id="recentBalls" class="recent-balls"></div>
+        </div>
+        <div class="info-card progress-card">
+          <div class="info-label">📊 Progreso</div>
+          <div class="progress-wrap">
+            <div class="progress-label">
+              <span id="infoProgressText">0 / 75</span>
+              <span>Quedan <strong id="infoRemainingCount">75</strong></span>
+            </div>
+            <div class="progress-bar"><div id="infoProgressFill" class="progress-fill"></div></div>
+          </div>
+        </div>
+        <div class="info-card players-card">
+          <div class="info-label">👥 Jugadores</div>
+          <p class="info-cantor-line">🎤 Cantor: <strong id="infoCantorName">—</strong></p>
+          <ul id="infoPlayers" class="info-players"></ul>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Overlay: ganador -->
+  <div id="winOverlay" class="overlay hidden">
+    <div class="overlay-card win-card">
+      <div class="win-trophy">🏆</div>
+      <h2 id="winTitle" class="win-title">¡Felicitaciones!</h2>
+      <p id="winName" class="win-name"></p>
+      <p id="winText" class="win-text"></p>
+      <button id="btnWinClose" class="btn btn-primary">¡Seguir jugando!</button>
+    </div>
+  </div>
+
+  <!-- Modal: historial de bolas -->
+  <div id="historyModal" class="overlay hidden">
+    <div class="overlay-card history-card">
+      <h2>📋 Bolas cantadas</h2>
+      <div id="historyList" class="history-list"></div>
+      <button id="btnHistoryClose" class="btn btn-secondary">Cerrar</button>
+    </div>
+  </div>
+
+  <!-- Modal: confirmación -->
+  <div id="confirmModal" class="overlay hidden">
+    <div class="overlay-card confirm-card">
+      <div class="confirm-emoji">🔄</div>
+      <h2 id="confirmTitle">Reiniciar ronda</h2>
+      <p id="confirmText">¿Reiniciar y empezar una nueva ronda? Todos elegirán cartones de nuevo.</p>
+      <div class="confirm-actions">
+        <button id="btnConfirmCancel" class="btn btn-secondary">Cancelar</button>
+        <button id="btnConfirmOk" class="btn btn-primary">Sí, reiniciar</button>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="vendor/socket.io.min.js?v=__V__"></script>
+  <script defer src="app.min.js?v=__V__"></script>
+</body>
+</html>

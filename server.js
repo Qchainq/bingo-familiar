@@ -1,0 +1,785 @@
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const crypto = require('crypto');
+const express = require('express');
+const compression = require('compression');
+const { Server } = require('socket.io');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  pingInterval: 10000,
+  pingTimeout: 30000,
+});
+
+const PORT = process.env.PORT || 3000;
+const CLEANUP_MS = 10 * 60 * 1000; // sala vacía se borra tras 10 min
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+// Versión de los recursos estáticos según su fecha de modificación. Se incrusta en
+// las URLs (?v=...) para poder cachearlos y que al cambiar un archivo se tome el nuevo.
+function assetVersion() {
+  let v = 0;
+  for (const f of ['index.html', 'style.min.css', 'app.min.js', 'vendor/qrcode.min.js', 'vendor/socket.io.min.js',
+    'favicon.svg', 'favicon-32.png', 'favicon.ico', 'apple-touch-icon.png']) {
+    try { v = Math.max(v, fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs); } catch (e) { /* ignorar */ }
+  }
+  return Math.floor(v).toString(36);
+}
+
+// Comprimir respuestas (gzip al máximo) para que cargue más rápido por internet.
+app.use(compression({ level: 9 }));
+
+// Los recursos pedidos con ?v=... se pueden cachear para siempre (recargas instantáneas).
+app.use((req, res, next) => {
+  if (req.query && req.query.v) res.locals.immutableAsset = true;
+  next();
+});
+
+// Portada: se sirve con la versión actual incrustada en las URLs de sus recursos.
+app.get('/', (req, res) => {
+  try {
+    const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8').replace(/__V__/g, assetVersion());
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('html').send(html);
+  } catch (e) {
+    res.status(500).send('Error al cargar el juego');
+  }
+});
+
+// Sirve la interfaz (public/). Sin ?v= no se cachea (siempre lo último).
+app.use(express.static(PUBLIC_DIR, {
+  etag: false,
+  setHeaders: (res) => {
+    if (res.locals.immutableAsset) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+  },
+}));
+
+// Información de conexión para la interfaz (direcciones y nombre .local).
+app.get('/info', (req, res) => {
+  const hostname = os.hostname().replace(/\.local$/i, '');
+  res.json({
+    hostname,
+    localName: `${hostname}.local`,
+    port: PORT,
+    urls: localAddresses().map((ip) => `http://${ip}:${PORT}`),
+  });
+});
+
+// Salud del servicio (para plataformas de despliegue como Render).
+app.get('/healthz', (req, res) => res.type('text').send('ok'));
+
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+// Barajado Fisher-Yates con aleatoriedad criptográfica (sin sesgo posible).
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function letterFor(n) {
+  if (n <= 15) return 'B';
+  if (n <= 30) return 'I';
+  if (n <= 45) return 'N';
+  if (n <= 60) return 'G';
+  return 'O';
+}
+
+// Genera un cartón 5x5 clásico B-I-N-G-O. Centro = GRATIS.
+function generateCard() {
+  const cols = [
+    shuffle(Array.from({ length: 15 }, (_, k) => k + 1)), // B 1-15
+    shuffle(Array.from({ length: 15 }, (_, k) => k + 16)), // I 16-30
+    shuffle(Array.from({ length: 15 }, (_, k) => k + 31)), // N 31-45
+    shuffle(Array.from({ length: 15 }, (_, k) => k + 46)), // G 46-60
+    shuffle(Array.from({ length: 15 }, (_, k) => k + 61)), // O 61-75
+  ];
+  const cells = [];
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      if (c === 2 && r === 2) {
+        cells.push({ num: null, letter: 'N', free: true });
+      } else {
+        const num = cols[c][r];
+        cells.push({ num, letter: letterFor(num), free: false });
+      }
+    }
+  }
+  return { id: Math.random().toString(36).slice(2, 10), cells };
+}
+
+// Firma de un cartón (sus 24 números en orden) para detectar cartones repetidos.
+function cardSignature(card) {
+  return card.cells.map((c) => (c.free ? 0 : c.num)).join(',');
+}
+
+function makeBalls() {
+  return shuffle(Array.from({ length: 75 }, (_, k) => k + 1));
+}
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function makeRoomId() {
+  let id;
+  do {
+    id = '';
+    for (let i = 0; i < 4; i++) id += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  } while (rooms.has(id));
+  return id;
+}
+
+// Clave única de jugador: permite volver a entrar tras perder la conexión.
+function makeKey() {
+  return crypto.randomBytes(16).toString('hex');
+}
+
+// ---------------------------------------------------------------------------
+// Estado de salas
+// ---------------------------------------------------------------------------
+const rooms = new Map();
+// room = {
+//   id, hostKey, players: Map(playerKey -> player),
+//   state: 'lobby' | 'playing',
+//   calledNumbers: [], remainingBalls: [], currentBall: null, ballSeq: 0,
+//   winners: { line: null, full: null }, autoDraw, autoTimer, cleanupTimer
+// }
+// player = { key, id (socket actual o null), name, hostPlays, online, cards, marked }
+
+function roomState(room) {
+  return {
+    id: room.id,
+    state: room.state,
+    calledNumbers: room.calledNumbers.slice(),
+    currentBall: room.currentBall,
+    ballSeq: room.ballSeq,
+    remaining: room.remainingBalls.length,
+    autoDraw: !!room.autoDraw,
+    autoSpeed: room.autoSpeed || 'normal',
+    gameMode: room.gameMode || 'linea-completa',
+    voice: room.voice || 'salome',
+    winners: Object.fromEntries(
+      Object.entries(room.winners || {}).map(([goal, name]) => [goal, { name }])
+    ),
+    players: [...room.players.values()].map((p) => ({
+      id: p.id,
+      pid: p.pid,
+      name: p.name,
+      isHost: p.key === room.hostKey,
+      cardCount: p.cards.length,
+      online: p.online !== false,
+    })),
+  };
+}
+
+function emitRoom(room) {
+  io.to(room.id).emit('roomUpdate', roomState(room));
+}
+
+function sendYourCards(socket, room, player) {
+  const marked = player.marked.map((s) => [...s]);
+  socket.emit('yourCards', {
+    cards: player.cards,
+    marked,
+    calledNumbers: room.calledNumbers.slice(),
+  });
+}
+
+function cancelCleanup(room) {
+  if (room.cleanupTimer) {
+    clearTimeout(room.cleanupTimer);
+    room.cleanupTimer = null;
+  }
+}
+
+function scheduleCleanup(room) {
+  if (room.cleanupTimer) return;
+  room.cleanupTimer = setTimeout(() => {
+    room.cleanupTimer = null;
+    const anyone = [...room.players.values()].some((p) => p.online);
+    if (!anyone) {
+      stopAutoDraw(room);
+      rooms.delete(room.id);
+    }
+  }, CLEANUP_MS);
+}
+
+const LINES = [];
+for (let r = 0; r < 5; r++) LINES.push([0, 1, 2, 3, 4].map((c) => r * 5 + c));
+for (let c = 0; c < 5; c++) LINES.push([0, 1, 2, 3, 4].map((r) => r * 5 + c));
+LINES.push([0, 6, 12, 18, 24]);
+LINES.push([4, 8, 12, 16, 20]);
+
+// Modos de juego disponibles
+const GAME_MODES = ['linea', 'doble-linea', 'carton-lleno', 'linea-completa', 'esquinas', 'marco', 'x'];
+// Voces de narración disponibles (cada una en public/audio/<id>/).
+const VOICE_IDS = ['salome', 'gonzalo', 'dalia', 'jorge', 'elvira', 'alvaro', 'elena', 'tomas'];
+// Objetivos de cada modo (en orden: se premian uno tras otro)
+const MODE_GOALS = {
+  linea: ['linea'],
+  'doble-linea': ['doble-linea'],
+  'carton-lleno': ['carton-lleno'],
+  'linea-completa': ['linea', 'carton-lleno'],
+  esquinas: ['esquinas'],
+  marco: ['marco'],
+  x: ['x'],
+};
+
+const CORNER_CELLS = [0, 4, 20, 24];
+const BORDER_CELLS = [0, 1, 2, 3, 4, 5, 9, 10, 14, 15, 19, 20, 21, 22, 23, 24];
+
+// Evalúa un cartón: qué "jugadas" están completas (línea, doble línea, etc.)
+function evaluateCard(card, markedSet) {
+  const hit = (idx) => card.cells[idx].free || markedSet.has(idx);
+  const completeLines = LINES.filter((l) => l.every(hit));
+  return {
+    linea: completeLines[0] || null,
+    'doble-linea': completeLines.length >= 2
+      ? [...new Set([...completeLines[0], ...completeLines[1]])]
+      : null,
+    'carton-lleno': card.cells.every((_, idx) => hit(idx)) ? card.cells.map((_, i) => i) : null,
+    esquinas: CORNER_CELLS.every(hit) ? CORNER_CELLS : null,
+    marco: BORDER_CELLS.every(hit) ? BORDER_CELLS : null,
+    x: LINES[10].every(hit) && LINES[11].every(hit)
+      ? [...new Set([...LINES[10], ...LINES[11]])]
+      : null,
+  };
+}
+
+// Declara un ganador para un objetivo (si aún no existe) y avisa a todos.
+function declareWinner(room, socket, goal, name, cardIndex, cells) {
+  if (room.winners[goal]) return;
+  room.winners[goal] = name;
+  io.to(room.id).emit('winner', { goal, name });
+  if (socket) socket.emit('winHighlight', { goal, cardIndex, cells });
+  const goals = MODE_GOALS[room.gameMode] || [];
+  if (goals[goals.length - 1] === goal) stopAutoDraw(room); // objetivo final: se detiene el sorteo
+  emitRoom(room);
+}
+
+// ¿Ya se completó el objetivo final del modo?
+function gameFinished(room) {
+  const goals = MODE_GOALS[room.gameMode] || [];
+  const finalGoal = goals[goals.length - 1];
+  return !!(finalGoal && room.winners[finalGoal]);
+}
+
+// Saca una balota del bombo y avisa a todos. Devuelve false si no se pudo.
+function drawOne(room) {
+  if (room.state !== 'playing' || room.remainingBalls.length === 0) {
+    if (room.autoDraw) {
+      stopAutoDraw(room);
+      emitRoom(room);
+    }
+    return false;
+  }
+  const num = room.remainingBalls.pop();
+  room.calledNumbers.push(num);
+  room.currentBall = { num, letter: letterFor(num) };
+  room.ballSeq += 1;
+  room.lastDrawAt = Date.now();
+  // Avisar primero el sorteo (para animar) y luego el estado completo.
+  io.to(room.id).emit('ballDrawn', { ball: room.currentBall, ballSeq: room.ballSeq });
+  emitRoom(room);
+  return true;
+}
+
+function stopAutoDraw(room) {
+  if (room.autoTimer) {
+    clearTimeout(room.autoTimer);
+    room.autoTimer = null;
+  }
+  room.autoDraw = false;
+}
+
+// Ritmos del sorteo automático: pausa aleatoria entre balota y balota (ms).
+// El ritmo "rápido" debe superar la duración del audio de la balota (hasta 3.1 s)
+// para que la voz de una balota no se pise con la siguiente.
+const AUTO_SPEEDS = {
+  rapido: [3200, 4200],
+  normal: [3500, 6000],
+  lento: [6000, 9000],
+};
+
+function autoInterval(room) {
+  const [min, max] = AUTO_SPEEDS[room.autoSpeed] || AUTO_SPEEDS.normal;
+  return min + Math.random() * (max - min);
+}
+
+// Sorteo automático: saca balotas con pausas aleatorias (como una tómbola real).
+function startAutoDraw(room) {
+  if (room.autoTimer || room.autoDraw) return;
+  room.autoDraw = true;
+  const step = () => {
+    if (!room.autoDraw) return;
+    room.autoTimer = setTimeout(() => {
+      room.autoTimer = null;
+      if (drawOne(room) && room.autoDraw) step();
+    }, autoInterval(room));
+  };
+  step();
+}
+
+// ---------------------------------------------------------------------------
+// Conexiones
+// ---------------------------------------------------------------------------
+io.on('connection', (socket) => {
+  const getRoomPlayer = () => {
+    const room = rooms.get(socket.data.roomId);
+    const player = room?.players.get(socket.data.playerKey);
+    return room && player ? { room, player } : null;
+  };
+  const isHostOf = (room) => socket.data.playerKey === room.hostKey;
+
+  socket.on('createRoom', (data, cb) => {
+    try {
+      if (socket.data.roomId && rooms.has(socket.data.roomId)) {
+        return cb?.({ ok: false, error: 'Ya estás en una sala. Sal de ella primero.' });
+      }
+      const name = String(data?.name || 'Anfitrión').trim().slice(0, 20) || 'Anfitrión';
+      const play = data?.play !== false; // por defecto: dirige y juega
+      const roomId = makeRoomId();
+      const key = makeKey();
+      const player = {
+        key,
+        pid: makeKey(),
+        id: socket.id,
+        name,
+        directOnly: play === false,
+        online: true,
+        cards: [],
+        marked: [],
+      };
+      const room = {
+        id: roomId,
+        hostKey: key,
+        players: new Map([[key, player]]),
+        state: 'lobby',
+        calledNumbers: [],
+        remainingBalls: [],
+        currentBall: null,
+        ballSeq: 0,
+        winners: {},
+        gameMode: 'linea-completa',
+        voice: VOICE_IDS.includes(data?.voice) ? data.voice : 'salome',
+        autoDraw: false,
+        autoSpeed: 'normal',
+        autoTimer: null,
+        cleanupTimer: null,
+        lastDrawAt: 0,
+      };
+      rooms.set(roomId, room);
+      socket.data.roomId = roomId;
+      socket.data.playerKey = key;
+      socket.join(roomId);
+      emitRoom(room);
+      cb?.({ ok: true, roomId, key });
+    } catch (e) {
+      cb?.({ ok: false, error: 'No se pudo crear la sala' });
+    }
+  });
+
+  socket.on('joinRoom', (data, cb) => {
+    try {
+      if (socket.data.roomId && rooms.has(socket.data.roomId)) {
+        return cb?.({ ok: false, error: 'Ya estás en una sala. Sal de ella primero.' });
+      }
+      const roomId = String(data?.roomId || '').trim().toUpperCase();
+      const name = String(data?.name || '').trim().slice(0, 20) || 'Jugador';
+      const room = rooms.get(roomId);
+      if (!room) return cb?.({ ok: false, error: 'No existe esa sala. Revisa el código.' });
+      if (room.state !== 'lobby') return cb?.({ ok: false, error: 'La partida ya empezó.' });
+
+      const key = makeKey();
+      const player = {
+        key,
+        pid: makeKey(),
+        id: socket.id,
+        name,
+        directOnly: false,
+        online: true,
+        cards: [],
+        marked: [],
+      };
+      room.players.set(key, player);
+      socket.data.roomId = roomId;
+      socket.data.playerKey = key;
+      socket.join(roomId);
+      cancelCleanup(room);
+      // Si el cantor está desconectado, el recién llegado toma el rol.
+      if (room.players.get(room.hostKey)?.online !== true) room.hostKey = key;
+      emitRoom(room);
+      cb?.({ ok: true, roomId, key });
+    } catch (e) {
+      cb?.({ ok: false, error: 'No se pudo unir a la sala' });
+    }
+  });
+
+  // Volver a entrar tras perder la conexión (bloqueo del teléfono, red, etc.)
+  socket.on('rejoinRoom', (data, cb) => {
+    try {
+      const roomId = String(data?.roomId || '').trim().toUpperCase();
+      const key = String(data?.key || '');
+      if (socket.data.roomId && socket.data.roomId !== roomId) {
+        return cb?.({ ok: false, error: 'Ya estás en otra sala.' });
+      }
+      const room = rooms.get(roomId);
+      if (!room) return cb?.({ ok: false, error: 'room-gone' });
+      const player = room.players.get(key);
+      if (!player) return cb?.({ ok: false, error: 'player-gone' });
+
+      player.id = socket.id;
+      player.online = true;
+      socket.data.roomId = roomId;
+      socket.data.playerKey = key;
+      socket.join(roomId);
+      cancelCleanup(room);
+      // Si el cantor está desconectado, el primero que vuelve toma el rol.
+      if (room.players.get(room.hostKey)?.online !== true) room.hostKey = key;
+
+      // Enviar estado actual y sus cartones/marcas tal como estaban.
+      socket.emit('roomUpdate', roomState(room));
+      sendYourCards(socket, room, player);
+      emitRoom(room);
+      cb?.({ ok: true, roomId, key, isHost: key === room.hostKey, directOnly: !!player.directOnly, name: player.name });
+    } catch (e) {
+      cb?.({ ok: false, error: 'No se pudo volver a la sala' });
+    }
+  });
+
+  socket.on('leaveRoom', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    const key = socket.data.playerKey;
+    if (!room || !key) return cb?.({ ok: true });
+    room.players.delete(key);
+    // Desuscripción real: el socket ya no debe recibir eventos de esta sala.
+    socket.leave(room.id);
+    socket.data.roomId = null;
+    socket.data.playerKey = null;
+
+    if (room.players.size === 0) {
+      stopAutoDraw(room);
+      cancelCleanup(room);
+      rooms.delete(room.id);
+      return cb?.({ ok: true });
+    }
+    // Si se fue el cantor, cede el rol a un jugador conectado.
+    if (room.hostKey === key) {
+      const next = [...room.players.values()].find((p) => p.online) || room.players.values().next().value;
+      room.hostKey = next.key;
+    }
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
+  // El cantor puede quitar de la sala a un jugador (p. ej. quien se fue sin elegir
+  // cartones y está bloqueando el inicio de la partida).
+  socket.on('kickPlayer', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede quitar jugadores.' });
+    const pid = String(data?.pid || '');
+    const target = [...room.players.values()].find((p) => p.pid === pid);
+    if (!target) return cb?.({ ok: false, error: 'Ese jugador ya no está en la sala.' });
+    if (target.key === room.hostKey) return cb?.({ ok: false, error: 'No puedes quitarte a ti mismo.' });
+
+    room.players.delete(target.key);
+    // Avisar a su dispositivo (si sigue conectado) para que salga de la sala.
+    if (target.id) {
+      const s = io.sockets.sockets.get(target.id);
+      if (s) {
+        s.emit('youWereRemoved', {});
+        s.leave(room.id);
+        s.data.roomId = null;
+        s.data.playerKey = null;
+      }
+    }
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
+  socket.on('setCards', (data, cb) => {
+    const ctx = getRoomPlayer();
+    if (!ctx) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    const { room, player } = ctx;
+    // En lobby cualquiera puede elegir; con la partida empezada solo quien no tiene cartones
+    // (por ejemplo, quien se reincorporó tarde a la partida).
+    if (room.state !== 'lobby' && player.cards.length > 0) {
+      return cb?.({ ok: false, error: 'La partida ya empezó.' });
+    }
+    if (player.directOnly) return cb?.({ ok: false, error: 'Estás dirigiendo el juego (sin cartones).' });
+
+    const count = Math.min(4, Math.max(1, Number(data?.count) || 1));
+    // Evitar cartones repetidos dentro de la sala (la probabilidad es ínfima, pero se garantiza).
+    const used = new Set();
+    for (const other of room.players.values()) {
+      if (other === player) continue;
+      for (const c of other.cards) used.add(cardSignature(c));
+    }
+    const cards = [];
+    for (let i = 0; i < count; i++) {
+      let card = generateCard();
+      let tries = 0;
+      while (used.has(cardSignature(card)) && tries++ < 50) card = generateCard();
+      used.add(cardSignature(card));
+      cards.push(card);
+    }
+    player.cards = cards;
+    player.marked = player.cards.map(() => new Set());
+    emitRoom(room);
+    sendYourCards(socket, room, player);
+    cb?.({ ok: true });
+  });
+
+  socket.on('setGameMode', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede elegir el modo.' });
+    if (room.state !== 'lobby') return cb?.({ ok: false, error: 'La partida ya empezó.' });
+
+    const mode = GAME_MODES.includes(data?.mode) ? data.mode : 'linea-completa';
+    room.gameMode = mode;
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
+  // Voz de la narración: la elige el cantor (solo suena en su dispositivo).
+  socket.on('setVoice', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede elegir la voz.' });
+    if (!VOICE_IDS.includes(data?.voice)) return cb?.({ ok: false, error: 'Esa voz no está disponible.' });
+    room.voice = data.voice;
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
+  socket.on('startGame', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede empezar.' });
+    if (room.state !== 'lobby') return cb?.({ ok: false, error: 'La partida ya empezó.' });
+
+    const withCards = [...room.players.values()].filter((p) => p.cards.length > 0);
+    if (withCards.length === 0) {
+      return cb?.({ ok: false, error: 'Nadie ha elegido cartones todavía.' });
+    }
+    if (!withCards.some((p) => p.online)) {
+      return cb?.({ ok: false, error: 'Todos los jugadores con cartones están desconectados.' });
+    }
+
+    // Todos los jugadores presentes deben tener sus cartones elegidos.
+    const missing = [...room.players.values()]
+      .filter((p) => p.online && !p.directOnly && p.cards.length === 0)
+      .map((p) => p.name);
+    if (missing.length) {
+      return cb?.({ ok: false, error: `Faltan cartones por elegir: ${missing.join(', ')}.`, missing });
+    }
+
+    stopAutoDraw(room);
+    room.calledNumbers = [];
+    room.remainingBalls = makeBalls();
+    room.currentBall = null;
+    room.ballSeq = 0;
+    room.winners = {};
+    room.lastDrawAt = 0;
+    room.state = 'playing';
+    for (const p of room.players.values()) p.marked = p.cards.map(() => new Set());
+
+    emitRoom(room);
+    for (const p of room.players.values()) {
+      if (p.online && p.id) {
+        const s = io.sockets.sockets.get(p.id);
+        if (s) sendYourCards(s, room, p);
+      }
+    }
+    cb?.({ ok: true });
+  });
+
+  socket.on('drawBall', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor saca bolas.' });
+    if (room.state !== 'playing') return cb?.({ ok: false, error: 'La partida no está en curso.' });
+    if (gameFinished(room)) return cb?.({ ok: false, error: 'Ya hay ganador. Reinicia para una nueva ronda.' });
+    if (room.remainingBalls.length === 0) return cb?.({ ok: false, error: 'Ya salieron todas las bolas.' });
+    // Evita dobles clics: no se puede sacar otra balota en el mismo instante.
+    if (Date.now() - room.lastDrawAt < 1200) {
+      return cb?.({ ok: false, error: 'Espera un momento antes de sacar otra balota.' });
+    }
+
+    drawOne(room);
+    cb?.({ ok: true });
+  });
+
+  socket.on('toggleAutoDraw', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede hacer esto.' });
+    if (room.state !== 'playing') return cb?.({ ok: false, error: 'La partida no está en curso.' });
+    if (gameFinished(room)) return cb?.({ ok: false, error: 'Ya hay ganador. Reinicia para una nueva ronda.' });
+    if (room.remainingBalls.length === 0) return cb?.({ ok: false, error: 'Ya salieron todas las bolas.' });
+
+    if (room.autoDraw) stopAutoDraw(room);
+    else startAutoDraw(room);
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
+  socket.on('setAutoSpeed', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede hacer esto.' });
+
+    const speed = ['lento', 'normal', 'rapido'].includes(data?.speed) ? data.speed : 'normal';
+    room.autoSpeed = speed;
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
+  socket.on('markCell', (data, cb) => {
+    const ctx = getRoomPlayer();
+    if (!ctx) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    const { room, player } = ctx;
+    if (room.state !== 'playing') return cb?.({ ok: false, error: 'La partida no está en curso.' });
+
+    const cardIndex = Number(data?.cardIndex);
+    const cellIndex = Number(data?.cellIndex);
+    const card = player.cards[cardIndex];
+    const cell = card?.cells[cellIndex];
+    if (!card || !cell) return cb?.({ ok: false, error: 'Celda inválida' });
+    if (cell.free) return cb?.({ ok: false, error: 'El centro es GRATIS.' });
+    if (!room.calledNumbers.includes(cell.num)) {
+      return cb?.({ ok: false, error: 'Ese número todavía no ha salido.' });
+    }
+
+    const set = player.marked[cardIndex];
+    if (set.has(cellIndex)) set.delete(cellIndex);
+    else set.add(cellIndex);
+
+    sendYourCards(socket, room, player);
+
+    // Detección automática de premios según el modo de juego
+    const ach = evaluateCard(card, set);
+    for (const goal of MODE_GOALS[room.gameMode] || []) {
+      if (ach[goal]) declareWinner(room, socket, goal, player.name, cardIndex, ach[goal]);
+    }
+    cb?.({ ok: true });
+  });
+
+  socket.on('claimBingo', (data, cb) => {
+    const ctx = getRoomPlayer();
+    if (!ctx) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    const { room, player } = ctx;
+    if (room.state !== 'playing') return cb?.({ ok: false, error: 'La partida no está en curso.' });
+
+    let found = false;
+    player.cards.forEach((card, i) => {
+      const ach = evaluateCard(card, player.marked[i]);
+      for (const goal of MODE_GOALS[room.gameMode] || []) {
+        if (ach[goal] && !room.winners[goal]) {
+          declareWinner(room, socket, goal, player.name, i, ach[goal]);
+          found = true;
+        }
+      }
+    });
+
+    if (!found) return cb?.({ ok: false, error: 'Aún no completas el objetivo del modo. Revisa tus cartones.' });
+    cb?.({ ok: true });
+  });
+
+  socket.on('resetGame', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede reiniciar.' });
+
+    stopAutoDraw(room);
+    room.state = 'lobby';
+    room.calledNumbers = [];
+    room.remainingBalls = [];
+    room.currentBall = null;
+    room.ballSeq = 0;
+    room.winners = {};
+    room.lastDrawAt = 0;
+    for (const p of room.players.values()) {
+      p.cards = [];
+      p.marked = [];
+    }
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
+  socket.on('disconnect', () => {
+    const room = rooms.get(socket.data.roomId);
+    const key = socket.data.playerKey;
+    if (!room || !key) return;
+    const player = room.players.get(key);
+    if (!player || player.id !== socket.id) return; // ya reingresó desde otro socket
+
+    // El jugador NO se borra: queda "desconectado" y puede volver a entrar.
+    player.online = false;
+    player.id = null;
+
+    // Si se fue el cantor, cede el rol a alguien que esté conectado.
+    if (room.hostKey === key) {
+      const next = [...room.players.values()].find((p) => p.online && p.key !== key);
+      if (next) room.hostKey = next.key;
+    }
+
+    const anyone = [...room.players.values()].some((p) => p.online);
+    if (!anyone) {
+      scheduleCleanup(room);
+    }
+    emitRoom(room);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Arranque
+// ---------------------------------------------------------------------------
+function localAddresses() {
+  const out = [];
+  const nets = os.networkInterfaces();
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal) out.push(net.address);
+    }
+  }
+  return out;
+}
+
+server.listen(PORT, '0.0.0.0', () => {
+  const hostname = os.hostname().replace(/\.local$/i, '');
+  console.log('');
+  console.log('  🎱  BINGO FAMILIAR  🎱');
+  console.log('  ================================');
+  console.log('  Abre ESTE dispositivo (el cantor) en:');
+  console.log(`    http://localhost:${PORT}`);
+  console.log('');
+  console.log('  Y los demás dispositivos (misma Wi-Fi) en:');
+  for (const ip of localAddresses()) {
+    console.log(`    http://${ip}:${PORT}`);
+  }
+  console.log('  O con el nombre fácil (iPhone y Mac):');
+  console.log(`    http://${hostname}.local:${PORT}`);
+  console.log('  ================================');
+  console.log('');
+});
+
+// Red de seguridad: un error inesperado no debe tumbar el juego familiar.
+process.on('uncaughtException', (err) => {
+  console.error('[aviso] Error inesperado ignorado:', err && err.message);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[aviso] Promesa rechazada ignorada:', reason && reason.message);
+});

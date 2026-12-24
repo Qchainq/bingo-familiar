@@ -1,0 +1,10 @@
+# Despliegue en Render (plan gratuito): https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: bingo-familiar
+    runtime: node
+    plan: free
+    region: virginia
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
