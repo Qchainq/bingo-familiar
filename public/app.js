@@ -553,7 +553,10 @@ function ensureQrLib(cb) {
     cbs.forEach((f) => { try { f(); } catch (e) { /* nada */ } });
   };
   s.onerror = () => { qrLibLoading = false; qrLibCallbacks = []; };
-  document.head.appendChild(s);
+  // Cargar en tiempo libre: no compite con los recursos esenciales de la página.
+  const inject = () => document.head.appendChild(s);
+  if (window.requestIdleCallback) window.requestIdleCallback(inject, { timeout: 1200 });
+  else setTimeout(inject, 200);
 }
 
 function renderQR(url, targetId, cell) {

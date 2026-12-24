@@ -39,11 +39,42 @@ app.use((req, res, next) => {
   next();
 });
 
+// Recursos con versión .br precomprimida (Brotli): más pequeños que gzip.
+// Se sirven solo si el navegador anuncia que acepta br.
+const BR_TYPES = { '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (!/\bbr\b/.test(String(req.headers['accept-encoding'] || ''))) return next();
+  let rel;
+  try { rel = decodeURIComponent(req.path || ''); } catch (e) { return next(); }
+  const type = BR_TYPES[path.extname(rel)];
+  if (!type) return next();
+  const file = path.join(PUBLIC_DIR, rel);
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) return next();
+  fs.stat(file + '.br', (err, st) => {
+    if (err || !st.isFile()) return next();
+    res.setHeader('Content-Encoding', 'br');
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('Content-Type', type);
+    res.setHeader('Content-Length', st.size);
+    res.setHeader('Cache-Control', res.locals.immutableAsset ? 'public, max-age=31536000, immutable' : 'no-store');
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file + '.br').pipe(res);
+  });
+});
+
 // Portada: se sirve con la versión actual incrustada en las URLs de sus recursos.
+// El CSS va incrustado en el HTML para ahorrar la petición que bloquea el pintado.
 app.get('/', (req, res) => {
   try {
-    const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8').replace(/__V__/g, assetVersion());
-    res.setHeader('Cache-Control', 'no-store');
+    let raw = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+    try {
+      const css = fs.readFileSync(path.join(PUBLIC_DIR, 'style.min.css'), 'utf8');
+      raw = raw.replace('<link rel="stylesheet" href="style.min.css?v=__V__" />', () => `<style>${css}</style>`);
+    } catch (e) { /* si no hay CSS, queda el <link> */ }
+    const html = raw.replace(/__V__/g, assetVersion());
+    // no-cache + ETag: el navegador revalida y recibe 304 si no cambió (recargas rápidas).
+    res.setHeader('Cache-Control', 'no-cache');
     res.type('html').send(html);
   } catch (e) {
     res.status(500).send('Error al cargar el juego');

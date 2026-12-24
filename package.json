@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "build": "esbuild public/app.js --minify --outfile=public/app.min.js && esbuild public/style.css --minify --outfile=public/style.min.css && esbuild public/vendor/qrcode.js --minify --outfile=public/vendor/qrcode.min.js"
+    "build": "esbuild public/app.js --minify --outfile=public/app.min.js && esbuild public/style.css --minify --outfile=public/style.min.css && esbuild public/vendor/qrcode.js --minify --outfile=public/vendor/qrcode.min.js && node scripts/build-br.js"
   },
   "dependencies": {
     "compression": "^1.8.2",
