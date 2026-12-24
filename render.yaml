@@ -1,7 +1,7 @@
 # Despliegue en Render (plan gratuito): https://render.com/docs/blueprint-spec
 services:
   - type: web
-    name: bingo-familiar
+    name: bingo-familiar-co
     runtime: node
     plan: free
     region: virginia
