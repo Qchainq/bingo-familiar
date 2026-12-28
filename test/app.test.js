@@ -23,7 +23,7 @@ async function playing(name = 'Mateo', cards = 1) {
   const page = track(await h.joinWithPage(host.roomId, name));
   page.click(`#cardCount [data-count="${cards}"]`);
   await h.until('cartones guardados', () => /Listo/.test(page.text('#cardsSaved')));
-  await host.send('startGame');
+  await h.startManual(host);
   await h.until('empieza la partida', () => page.view() === 'game' && page.$$('.cell').length === 25 * cards);
   const room = h.rooms.get(host.roomId);
   const me = [...room.players.values()].find((p) => p.name === name);
@@ -172,6 +172,8 @@ test('ronda completa desde la página del cantor: crear, jugar y otra ronda', as
   await h.until('cambia el modo', () => page.$('#modeSelect .active').dataset.mode === 'esquinas');
   page.click('#btnStart');
   await h.until('empieza', () => page.view() === 'game' && page.$$('.cell').length === 50);
+  page.click('#btnAuto'); // a mano
+  await h.until('puede sacarlas', () => !page.$('#btnDraw').disabled);
   page.click('#btnDraw');
   await nextBall(page, 1);
   page.click('#btnReset');
@@ -179,6 +181,36 @@ test('ronda completa desde la página del cantor: crear, jugar y otra ronda', as
   await h.until('vuelve a la sala', () => page.view() === 'lobby');
   await h.until('conserva los cartones', () => /Se conservan/.test(page.text('#cardsSaved')));
   assert.equal(page.$('#cardCount .active').dataset.count, '2');
+});
+
+test('al comenzar las balotas salen solas; "Pausa" pasa a manual y "Auto" las suelta otra vez', async () => {
+  h.TIMING.firstBall = 300;
+  h.AUTO_SPEEDS.normal = [2000, 2000];
+  const page = track(await h.openPage('/', { name: 'Lucía' }));
+  page.click('#btnShowCreate');
+  page.click('#btnCreate');
+  await h.until('entra a su sala', () => page.view() === 'lobby');
+  const room = h.rooms.get(page.text('#lobbyCode'));
+  page.click('#btnStart');
+  await h.until('empieza', () => page.view() === 'game');
+  assert.equal(page.text('.recent-empty'), 'Ya sale la primera…');
+  assert.equal(page.text('#btnAuto .short'), 'Pausa');
+  await nextBall(page, 1);
+  await nextBall(page, 2); // sin que nadie toque nada
+
+  page.click('#btnAuto');
+  page.click('#btnAuto'); // doble toque sin querer
+  await h.until('queda en manual', () => !room.autoDraw && !page.$('#btnDraw').disabled);
+  assert.match(page.text('#toast'), /En pausa/);
+  assert.equal(page.text('#btnAuto .short'), 'Auto');
+  const count = room.calledNumbers.length;
+  await h.sleep(2300);
+  assert.equal(room.calledNumbers.length, count, 'en pausa no sale ninguna');
+  page.click('#btnDraw');
+  await h.until('sale la que pidió', () => room.calledNumbers.length === count + 1);
+  page.click('#btnAuto');
+  await h.until('vuelven a salir solas', () => room.calledNumbers.length === count + 2);
+  h.TIMING.firstBall = 60000;
 });
 
 test('el cantor fija cuántos cartones lleva cada quien y a todos les llegan', async () => {

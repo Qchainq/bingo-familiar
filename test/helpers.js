@@ -6,6 +6,7 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const { server, io, rooms, TIMING, AUTO_SPEEDS } = require('../server.js');
 
 TIMING.drawGap = 0; // las pruebas no esperan entre balotas
+TIMING.firstBall = 60000; // ni les sale una sola, salvo a las que prueban el automático
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sockets = [];
@@ -60,6 +61,12 @@ async function joinRoom(roomId, name) {
   return c;
 }
 
+// Empieza la partida y pasa a manual, para que la prueba decida qué balotas salen.
+async function startManual(host) {
+  await host.send('startGame');
+  await host.send('toggleAutoDraw', { on: false });
+}
+
 // Sala con la partida empezada y el mismo cartón para todos, para provocar empates.
 async function tiedGame(names, mode = 'linea-completa') {
   const host = await createRoom(names[0]);
@@ -71,7 +78,7 @@ async function tiedGame(names, mode = 'linea-completa') {
   const players = [...room.players.values()];
   const card = players[0].cards[0];
   players.forEach((p) => { p.cards = [card]; });
-  await host.send('startGame');
+  await startManual(host);
   return { host, all, room, card };
 }
 
@@ -171,5 +178,5 @@ async function joinWithPage(roomId, name) {
 
 module.exports = {
   TIMING, AUTO_SPEEDS, rooms, sleep, until, start, stop, client, createRoom, joinRoom,
-  tiedGame, draw, mark, numsOf, openPage, joinWithPage, baseUrl: () => base,
+  startManual, tiedGame, draw, mark, numsOf, openPage, joinWithPage, baseUrl: () => base,
 };

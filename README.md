@@ -72,9 +72,10 @@ npm test         # compila y corre las pruebas automáticas
 3. **Cartones por persona** — El cantor toca **1, 2, 3 o 4** y a todos les llega esa misma cantidad, cada quien con números distintos; quien entra después también la recibe. Así todos tienen la misma posibilidad de ganar. Con **Libre**, cada jugador elige cuántos lleva. Cada quien ve los suyos en la sala (**"Ver mis cartones"**) y puede **cambiarlos por otros**.
 4. **Elegir modo y voz (el cantor)** — En la sala.
 5. **Comenzar** — *"Comenzar el juego"*. A todos les sale un momento la tarjeta **¡A jugar!** con el dibujo de lo que hay que completar. Abajo se ve cuántos están listos (y, en modo Libre, quién falta por elegir); el cantor puede **quitar** a quien ya no esté con la **✕** de su nombre.
-6. **Sacar balotas** — El cantor:
-   - **Manual:** *"Sacar balota"* (o barra espaciadora).
-   - **Automático:** *"Auto"*, con ritmo Lento / Normal / Rápido (en el celular, en el botón de ajustes). Hace una pausa de 8 segundos tras un premio intermedio, y se detiene solo al completar el objetivo final o si no queda nadie conectado.
+6. **Sacar balotas** — Salen solas: la primera, 2 segundos después de *"Comenzar el juego"*. El cantor no tiene que tocar nada.
+   - **Ritmo:** Lento / Normal / Rápido (en el celular, en el botón de ajustes).
+   - **Pasar a manual:** *"Pausa"*, y luego *"Sacar balota"* (o barra espaciadora) para cada una. *"Auto"* las vuelve a soltar solas.
+   - El automático hace una pausa de 8 segundos tras un premio intermedio, y se detiene solo al completar el objetivo final o si no queda nadie conectado.
    - Todos ven la balota girar y luego revelarse; **la voz solo suena en el dispositivo del cantor**.
 7. **Marcar** — Toca los números que ya salieron: se resaltan en amarillo hasta que los marcas. Un doble toque sin querer no borra la marca; para quitarla, vuelve a tocar.
    - **Con 2 cartones** en el celular se ven los dos. **Con 3 o 4** se ve uno en grande y todos en miniatura arriba: la miniatura se ilumina si a ese cartón le falta marcar un número, y se toca para cambiar (nunca cambia sola al salir una balota). **"Ver todos"** los pone juntos, y se recuerda en ese celular.
@@ -159,7 +160,7 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - 🔁 **Reconexión**: si el móvil se bloquea y vuelve, se reincorpora con sus cartones y marcas.
 - 👑 **Cantor**: si se desconecta, el rol pasa temporalmente a otro; **cuando el creador vuelve, recupera el rol**. Si el creador sale con 🚪, el rol queda para el nuevo cantor.
 - ⏳ **Si la sala se pierde** (p. ej. reinicio de Render), la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
-- ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = sorteo automático · `Esc` = cerrar modales/chat.
+- ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = pausa / automático · `Esc` = cerrar modales/chat.
 - 📱 **PWA**: `manifest.webmanifest` + iconos 192/512 + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
 - 📋 Historial de balotas, pantalla completa, copiar código, QR, confeti, fanfarria.
 - ⚡ Rendimiento: gzip/Brotli, caché inmutable con versión (`?v=`), CSS inline, SVG favicon, qrcode en `requestIdleCallback`, ETag 304.

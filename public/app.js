@@ -579,7 +579,8 @@ function announceWin(goal, winners) {
 // Al empezar: la frase de apertura, y se van bajando las grabaciones para que nada se demore.
 function announceStart() {
   Object.assign(singing, { number: false, next: null, almost: false, until: 0 });
-  setTimeout(() => { if (!state.lastBallSeq) playVoiceFile('intro'); }, 400);
+  const early = () => !state.lastBallSeq; // si ya salió la primera balota, no se le atraviesa
+  setTimeout(() => { if (early()) playVoiceFile('intro', { fits: early }); }, 400);
   prefetchVoice();
 }
 
@@ -969,14 +970,14 @@ function renderGame() {
   $('infoProgressFill').style.width = `${(called.length / 75) * 100}%`;
   $('recentBalls').innerHTML = called.length
     ? called.slice(-5).reverse().map(ballHtml).join('')
-    : `<span class="recent-empty">${state.isHost ? 'Toca «Sacar balota»' : 'Ya sale la primera…'}</span>`;
+    : `<span class="recent-empty">${state.isHost && !r.autoDraw ? 'Toca «Sacar balota»' : 'Ya sale la primera…'}</span>`;
 
   renderWinnerStrip();
 
   // Acciones del cantor
   $('gameActions').classList.toggle('finished', finished);
   $('btnAuto').innerHTML = r.autoDraw
-    ? `${icon('pause')} <span class="short">Parar</span><span class="long">Detener sorteo</span>`
+    ? `${icon('pause')} <span class="short">Pausa</span><span class="long">Pausar y sacar a mano</span>`
     : `${icon('play')} <span class="short">Auto</span><span class="long">Sorteo automático</span>`;
   $('btnAuto').disabled = finished;
   $('btnDraw').disabled = !!r.autoDraw || finished;
@@ -1051,7 +1052,7 @@ function showStartCard() {
   const mode = modeOf(state.room);
   $('startPattern').innerHTML = patternSvg(mode);
   setText('startGoal', mode.desc);
-  setText('startHint', state.directOnly ? 'Saca la primera balota cuando quieras.' : 'Cuando salga un número tuyo, tócalo.');
+  setText('startHint', state.directOnly ? 'Las balotas salen solas. Con «Pausa» las sacas tú.' : 'Cuando salga un número tuyo, tócalo.');
   $('startCard').classList.remove('hidden');
   clearTimeout(startTimer);
   startTimer = setTimeout(hideStartCard, 3500);
@@ -1315,6 +1316,11 @@ socket.on('roomUpdate', (data) => {
   // Si empezó una ronda nueva, los contadores de balotas se reinician.
   if (data.ballSeq < state.revealedSeq) state.revealedSeq = data.ballSeq;
   if (data.ballSeq < state.lastBallSeq) state.lastBallSeq = data.ballSeq;
+  // En pausa ya no viene otra balota: el aviso que esperaba turno se puede decir.
+  if (state.isHost && data.state === 'playing' && !data.autoDraw && singing.until) {
+    singing.until = 0;
+    if (singing.almost) announceAlmost();
+  }
   if (!state.spinning) syncCardsCalled();
   render();
 });
@@ -1350,6 +1356,7 @@ socket.on('ballDrawn', (data) => {
   hideStartCard();
   // La voz suena cuando la balota deja de girar, y lo mismo hará la siguiente.
   singing.until = data.nextIn ? Date.now() + data.nextIn + SPIN_MS : 0;
+  if (state.isHost) fetchVoice(`audio/${voiceDir()}/ball-${data.ball.num}.mp3`); // lista para cuando deje de girar
   startBallSpin(data.ball, data.ballSeq);
 });
 
@@ -1637,9 +1644,14 @@ $('btnDraw').addEventListener('click', () => {
   setTimeout(() => { state.drawPending = false; }, 3000);
 });
 
+let lastAutoTap = 0;
 $('btnAuto').addEventListener('click', () => {
-  socket.emit('toggleAutoDraw', {}, (resp) => {
+  if (Date.now() - lastAutoTap < 700) return; // un doble toque en "Pausa" no la quita
+  lastAutoTap = Date.now();
+  const on = !(state.room && state.room.autoDraw);
+  socket.emit('toggleAutoDraw', { on }, (resp) => {
     if (!resp.ok) toast(resp.error);
+    else if (!on) toast('En pausa: saca tú las balotas, o toca «Auto» para seguir.');
   });
 });
 
@@ -1947,7 +1959,7 @@ $('btnShareLobby').addEventListener('click', shareRoomLink);
 $('btnShareGame').addEventListener('click', shareRoomLink);
 
 // ---------------------------------------------------------------------------
-// Atajos de teclado (cantor): Espacio = sacar bolota, A = auto, Esc = cerrar
+// Atajos de teclado (cantor): Espacio = sacar balota, A = pausa / automático, Esc = cerrar
 // ---------------------------------------------------------------------------
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {

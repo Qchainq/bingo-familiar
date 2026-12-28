@@ -681,6 +681,7 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 @media (max-width: 379px) { .is-host .game-bar { gap: 6px; grid-template-columns: minmax(0, 1fr) auto 46px 46px; } .game-bar > .btn { font-size: 16px; padding-inline: 10px; } }
 @media (max-width: 599px) { #view-game .fullscreen-btn, #btnDraw .ico { display: none; } }
 @media (max-width: 359px) {
+  .game-bar > .btn { font-size: 14px; padding-inline: 8px; gap: 6px; }
   .recent-balls .ball:nth-child(n+5) { display: none; }
   .card-tabs:not(.hidden), .card-thumbs { gap: 4px; }
   .thumb-map { grid-template-columns: repeat(5, 4px); margin-right: 20px; }

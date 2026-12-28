@@ -19,6 +19,7 @@ const PORT = process.env.PORT || 3000;
 // Tiempos del juego (ms). Van juntos para que las pruebas puedan acortarlos.
 const TIMING = {
   cleanup: 10 * 60 * 1000, // sala vacía se borra tras 10 min
+  firstBall: 2000, // de "Comenzar" a la primera balota: da para la frase de inicio
   drawGap: 1200, // pausa mínima entre dos balotas manuales
   prizePause: 8000, // respiro del sorteo automático tras un premio intermedio
 };
@@ -455,7 +456,7 @@ function drawOne(room) {
   room.lastDrawAt = Date.now();
   // Avisar primero el sorteo (para animar) y luego el estado completo.
   // nextIn: cuánto falta para la próxima (0 = a mano), para que al cantor solo le
-  // suene una frase divertida si cabe entera antes de la siguiente balota.
+  // suene el aviso de "alguien va a ganar" si cabe entero antes de la siguiente balota.
   const nextIn = room.autoDraw ? Math.max(1, Math.round(room.autoNextAt - Date.now())) : 0;
   io.to(room.id).emit('ballDrawn', { ball: room.currentBall, ballSeq: room.ballSeq, nextIn });
   emitRoom(room);
@@ -497,10 +498,11 @@ function scheduleAutoStep(room, delay) {
 }
 
 // Sorteo automático: saca balotas con pausas aleatorias (como una tómbola real).
-function startAutoDraw(room) {
+// Al reanudarlo no se vuelve a esperar todo el turno: solo lo que falte desde la última.
+function startAutoDraw(room, delay = Math.max(300, room.lastDrawAt + autoInterval(room) - Date.now())) {
   if (room.autoDraw) return;
   room.autoDraw = true;
-  scheduleAutoStep(room, autoInterval(room));
+  scheduleAutoStep(room, delay);
 }
 
 // ---------------------------------------------------------------------------
@@ -835,6 +837,8 @@ io.on('connection', (socket) => {
       p.marked = p.cards.map(() => new Set());
       p.almost = null;
     }
+    // Arranca solo en automático; el cantor lo pausa si prefiere sacarlas a mano.
+    startAutoDraw(room, TIMING.firstBall);
 
     emitRoom(room);
     for (const p of room.players.values()) {
@@ -870,8 +874,10 @@ io.on('connection', (socket) => {
     if (gameFinished(room)) return cb?.({ ok: false, error: 'Ya hay ganador. Reinicia para una nueva ronda.' });
     if (room.remainingBalls.length === 0) return cb?.({ ok: false, error: 'Ya salieron todas las bolas.' });
 
-    if (room.autoDraw) stopAutoDraw(room);
-    else startAutoDraw(room);
+    // El cliente dice cómo debe quedar, así un doble toque en "Pausa" no lo reanuda.
+    const on = typeof data?.on === 'boolean' ? data.on : !room.autoDraw;
+    if (on) startAutoDraw(room);
+    else stopAutoDraw(room);
     emitRoom(room);
     cb?.({ ok: true });
   });

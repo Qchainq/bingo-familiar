@@ -61,6 +61,25 @@ test('no se puede marcar un número que no ha salido', async () => {
   assert.equal((await h.mark(ana, 0)).ok, false);
 });
 
+test('cada ronda arranca en automático, aunque la anterior terminara a mano', async () => {
+  h.TIMING.firstBall = 60;
+  h.AUTO_SPEEDS.normal = [40, 50];
+  const { host, room } = await h.tiedGame(['Ana', 'Luis']); // queda en pausa
+  await h.sleep(150);
+  assert.equal(room.calledNumbers.length, 0, 'pausada antes de la primera balota');
+  await host.send('resetGame', { keepCards: true });
+  assert.equal(room.autoDraw, false, 'en la sala no sale nada');
+  await host.send('startGame');
+  assert.equal(host.room.autoDraw, true);
+  await h.until('salen solas', () => room.calledNumbers.length >= 3);
+  await host.send('toggleAutoDraw', { on: false });
+  await host.send('toggleAutoDraw', { on: false });
+  assert.equal(room.autoDraw, false, 'pedir pausa dos veces no la quita');
+  await host.send('toggleAutoDraw');
+  assert.equal(room.autoDraw, true, 'la versión anterior de la app sigue alternando');
+  h.TIMING.firstBall = 60000;
+});
+
 test('el sorteo automático se detiene cuando no queda nadie conectado', async () => {
   h.AUTO_SPEEDS.normal = [40, 50];
   const { host, all: [, luis], room } = await h.tiedGame(['Ana', 'Luis']);
@@ -140,7 +159,7 @@ test('los premios se suman entre rondas, también en empate', async () => {
   await h.until('empate', () => host.winners.length === 2);
   assert.equal(host.winners.at(-1).pids.length, 2);
   await host.send('resetGame', { keepCards: true });
-  await host.send('startGame');
+  await h.startManual(host);
   await h.draw(host, room, h.numsOf(card, corners));
   for (const i of corners) await h.mark(luis, i);
   await h.until('otro premio', () => host.winners.length === 3);
@@ -190,7 +209,7 @@ test('el cantor que solo dirige no recibe cartones', async () => {
 test('nueva ronda con cantidad fijada: el espectador entra igual que todos', async () => {
   const host = await h.createRoom('Ana', { cards: 2 });
   await h.joinRoom(host.roomId, 'Luis');
-  await host.send('startGame');
+  await h.startManual(host);
   const eva = await h.joinRoom(host.roomId, 'Eva');
   assert.equal(eva.spectator, true);
   assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 0 });
@@ -201,7 +220,7 @@ test('nueva ronda con cantidad fijada: el espectador entra igual que todos', asy
   assert.equal(cardsOf(host.roomId).Luis, before.Luis, 'con "mismos cartones" se conservan');
   assert.deepEqual(host.room.players.map((p) => p.keptCards), [true, true, false]);
 
-  await host.send('startGame');
+  await h.startManual(host);
   await host.send('resetGame', { keepCards: false });
   assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 2 });
   assert.notEqual(cardsOf(host.roomId).Luis, before.Luis, 'con "cartones nuevos" cambian');

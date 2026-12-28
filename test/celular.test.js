@@ -20,7 +20,7 @@ async function playingWith(count, mode = 'carton-lleno') {
   const page = track(await h.joinWithPage(host.roomId, 'Mateo'));
   const room = h.rooms.get(host.roomId);
   const me = [...room.players.values()].find((p) => p.name === 'Mateo');
-  await host.send('startGame');
+  await h.startManual(host);
   await h.until('ve sus cartones', () => page.view() === 'game' && page.$$('.bingo-card').length === count);
   return { host, page, room, me };
 }
@@ -122,7 +122,7 @@ test('al ganar, cada quien ve su cartel; el marcador y el trofeo siguen en la sa
     await h.until('vuelven a la sala', () => page.view() === 'lobby');
     await h.until('sale el trofeo', () => page.text('#playerList .wins') === `🏆${round}`);
     if (round === 1) {
-      await host.send('startGame');
+      await h.startManual(host);
       await h.until('otra ronda', () => page.view() === 'game');
     }
   }

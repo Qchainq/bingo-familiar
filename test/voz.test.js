@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 // Cantor en la página, con la partida empezada.
-async function singer({ guest = 'Ana', mode = 'esquinas', seconds = () => 0.05, store, play = true } = {}) {
+async function singer({ guest = 'Ana', mode = 'esquinas', seconds = () => 0.05, store, play = true, auto = false } = {}) {
   const log = [];
   const page = await h.openPage('/', { name: 'Lucía', sound: { log, seconds }, store });
   opened.push(page);
@@ -32,6 +32,7 @@ async function singer({ guest = 'Ana', mode = 'esquinas', seconds = () => 0.05, 
   const card = [...room.players.values()].find((p) => p.name === guest).cards[0];
   page.click('#btnStart');
   await h.until('empieza', () => page.view() === 'game');
+  if (!auto) page.click('#btnAuto'); // a mano, para decidir qué balotas salen
   const next = async (num) => { // hace salir este número tocando el botón
     room.remainingBalls = room.remainingBalls.filter((x) => x !== num).concat(num);
     await h.until('se puede sacar', () => !page.$('#btnDraw').disabled);
@@ -66,6 +67,15 @@ test('abre con la frase nueva y no con la de antes', async () => {
   assert.doesNotMatch(code, /[Ss]uerte para todos|[Pp]rimera balota!/);
   const { spoken } = await singer();
   await h.until('dice la frase de inicio', () => spoken()[0] === 'intro');
+});
+
+test('en automático la frase de inicio se oye entera y luego sale la primera balota', async () => {
+  h.TIMING.firstBall = 500;
+  const { log, spoken } = await singer({ auto: true, seconds: (k) => (k === 'intro' ? 1.2 : 0.05) });
+  await h.until('canta sola la primera', () => spoken().some((x) => x.startsWith('ball')));
+  assert.equal(log[0], 'intro');
+  assert.equal(log[1], 'fin intro', 'el número no la corta');
+  h.TIMING.firstBall = 60000;
 });
 
 test('cada balota dice solo su letra y su número', async () => {
