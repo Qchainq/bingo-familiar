@@ -39,6 +39,7 @@
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
       <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
       <symbol id="i-card" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M4 8h16M9.3 8v13M14.7 8v13M4 14.5h16"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
       <symbol id="i-cup" viewBox="0 0 24 24"><path d="M7 4h10v6a5 5 0 0 1-10 0V4Zm0 2H4v1a4 4 0 0 0 3.5 4M17 6h3v1a4 4 0 0 1-3.5 4M12 15v3m-4 3h8m-6-3h4v3h-4v-3Z"/></symbol>
       <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.5-6.5L4 12Z"/></symbol>
     </defs>
@@ -134,15 +135,33 @@
         </div>
 
         <div class="panel" id="cardsBox">
-          <h2>Tus cartones</h2>
-          <p class="note">Toca cuántos quieres jugar.</p>
-          <div class="seg card-count" id="cardCount">
-            <button type="button" data-count="1">1</button>
-            <button type="button" data-count="2">2</button>
-            <button type="button" data-count="3">3</button>
-            <button type="button" data-count="4">4</button>
+          <h2 id="cardsTitle">Tus cartones</h2>
+          <!-- El cantor: la misma cantidad para todos, o que cada quien elija -->
+          <div id="sharedBox" class="hidden">
+            <p class="note">¿Con cuántos juega cada quien?</p>
+            <div class="seg card-count shared-count" id="sharedCount">
+              <button type="button" data-count="1">1</button>
+              <button type="button" data-count="2">2</button>
+              <button type="button" data-count="3">3</button>
+              <button type="button" data-count="4">4</button>
+              <button type="button" data-count="0">Libre</button>
+            </div>
+          </div>
+          <div id="ownBox">
+            <p id="ownNote" class="note">Toca cuántos quieres jugar.</p>
+            <div class="seg card-count" id="cardCount">
+              <button type="button" data-count="1">1</button>
+              <button type="button" data-count="2">2</button>
+              <button type="button" data-count="3">3</button>
+              <button type="button" data-count="4">4</button>
+            </div>
           </div>
           <p id="cardsSaved" class="saved-note" role="status"></p>
+          <details id="myCardsBox" class="my-cards hidden">
+            <summary>Ver mis cartones</summary>
+            <div id="myCards" class="mini-cards"></div>
+            <button type="button" id="btnSwapCards" class="btn-link swap-cards hidden"><svg class="ico"><use href="#i-again"/></svg> Cambiar los míos por otros</button>
+          </details>
         </div>
 
         <div class="panel" id="hostOnlyNote">
@@ -228,6 +247,11 @@
             <button type="button" data-count="4">4</button>
           </div>
         </div>
+        <!-- Celular con 3 o 4 cartones: uno grande, y aquí todos en miniatura para cambiar -->
+        <div id="cardTabs" class="card-tabs hidden">
+          <div id="cardThumbs" class="card-thumbs" role="group" aria-label="Tus cartones"></div>
+          <button type="button" id="btnCardsView" class="view-toggle"></button>
+        </div>
         <div id="cardsArea" class="cards-area"></div>
       </main>
 
@@ -242,7 +266,7 @@
     <footer id="gameActions" class="actionbar game-bar">
       <button id="btnDraw" class="btn btn-primary"><svg class="ico"><use href="#i-ball"/></svg> Sacar balota</button>
       <button id="btnAuto" class="btn btn-auto"></button>
-      <button id="btnClaim" class="btn btn-claim" title="Cantar mi jugada"><svg class="ico"><use href="#i-hand"/></svg> <span>¡Cantar mi jugada!</span></button>
+      <button id="btnReact" class="btn btn-react" title="Reaccionar" aria-label="Enviar una reacción" aria-expanded="false">😀</button>
       <button id="btnMore" class="btn btn-more" title="Ritmo y nueva ronda" aria-label="Ritmo y nueva ronda" aria-expanded="false"><svg class="ico"><use href="#i-tune"/></svg></button>
       <div class="bar-more">
         <div class="seg speed-select" id="speedSelect" role="group" aria-label="Ritmo del sorteo automático">
@@ -250,6 +274,14 @@
           <button type="button" class="speed-btn active" data-speed="normal">Normal</button>
           <button type="button" class="speed-btn" data-speed="rapido">Rápido</button>
         </div>
+      </div>
+      <!-- Reacciones: vuelan por la pantalla de todos -->
+      <div id="reactBar" class="react-bar" role="group" aria-label="Reacciones">
+        <button type="button" data-emoji="👏" aria-label="Aplauso">👏</button>
+        <button type="button" data-emoji="🎉" aria-label="Fiesta">🎉</button>
+        <button type="button" data-emoji="😂" aria-label="Risa">😂</button>
+        <button type="button" data-emoji="😱" aria-label="Susto">😱</button>
+        <button type="button" data-emoji="❤️" aria-label="Corazón">❤️</button>
       </div>
       <button id="btnReset" class="btn btn-soft"><svg class="ico"><use href="#i-again"/></svg> Nueva ronda</button>
       <p class="kbd-hint"><kbd>Espacio</kbd> sacar balota · <kbd>A</kbd> automático · <kbd>Esc</kbd> cerrar</p>
@@ -263,6 +295,14 @@
     </aside>
   </section>
 
+  <!-- Al empezar: cómo se gana. No tapa los toques y se quita solo -->
+  <div id="startCard" class="start-card hidden" role="status">
+    <p class="start-title">¡A jugar!</p>
+    <span id="startPattern"></span>
+    <p id="startGoal" class="start-goal"></p>
+    <p id="startHint" class="start-hint"></p>
+  </div>
+
   <!-- Aviso: ganador -->
   <div id="winOverlay" class="overlay hidden">
     <div class="overlay-card win-card" role="dialog" aria-modal="true" aria-labelledby="winTitle">
@@ -271,6 +311,7 @@
       <p id="winName" class="win-name"></p>
       <p id="winText" class="win-text"></p>
       <p id="winStats" class="win-stats"></p>
+      <p id="winBoard" class="win-board hidden"></p>
       <button id="btnWinClose" class="btn btn-primary">Seguir</button>
     </div>
   </div>
@@ -303,7 +344,7 @@
       </button>
       <button id="btnConfirmOk" class="choice">
         <svg class="ico"><use href="#i-card"/></svg>
-        <span><strong>Elegir de nuevo</strong><small>Cada quien vuelve a escoger cuántos cartones quiere.</small></span>
+        <span><strong id="confirmNewTitle">Elegir de nuevo</strong><small id="confirmNewText">Cada quien vuelve a escoger cuántos cartones quiere.</small></span>
       </button>
       <button id="btnConfirmCancel" class="btn btn-soft">Cancelar</button>
     </div>

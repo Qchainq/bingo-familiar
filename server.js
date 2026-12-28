@@ -186,6 +186,40 @@ function cardSignature(card) {
   return card.cells.map((c) => (c.free ? 0 : c.num)).join(',');
 }
 
+// Reparte cartones al azar a un jugador, sin repetir ninguno dentro de la sala (la
+// probabilidad es ínfima, pero se garantiza).
+function dealCards(room, player, count) {
+  const used = new Set();
+  for (const other of room.players.values()) {
+    if (other === player) continue;
+    for (const c of other.cards) used.add(cardSignature(c));
+  }
+  const cards = [];
+  for (let i = 0; i < count; i++) {
+    let card = generateCard();
+    let tries = 0;
+    while (used.has(cardSignature(card)) && tries++ < 50) card = generateCard();
+    used.add(cardSignature(card));
+    cards.push(card);
+  }
+  player.cards = cards;
+  player.marked = cards.map(() => new Set());
+  player.spectator = false;
+  player.keptCards = false;
+}
+
+// Misma cantidad para todos: en la sala de espera, da cartones a quien no tenga justo
+// los que fijó el cantor (quien ya los tiene, los conserva).
+function dealShared(room) {
+  if (!room.cardsPerPlayer || room.state !== 'lobby') return;
+  for (const p of room.players.values()) {
+    if (p.directOnly || p.cards.length === room.cardsPerPlayer) continue;
+    dealCards(room, p, room.cardsPerPlayer);
+    const s = p.online && io.sockets.sockets.get(p.id);
+    if (s) sendYourCards(s, room, p);
+  }
+}
+
 function makeBalls() {
   return shuffle(Array.from({ length: 75 }, (_, k) => k + 1));
 }
@@ -243,6 +277,7 @@ function roomState(room) {
     autoSpeed: room.autoSpeed || 'normal',
     gameMode: room.gameMode || 'linea-completa',
     voice: room.voice || 'salome',
+    cardsPerPlayer: room.cardsPerPlayer, // 0 = cada quien elige
     winners: Object.fromEntries(
       Object.entries(room.winners || {}).map(([goal, prize]) => [goal, prizeSummary(prize)])
     ),
@@ -254,6 +289,8 @@ function roomState(room) {
       spectator: !!p.spectator,
       directOnly: !!p.directOnly,
       cardCount: p.cards.length,
+      wins: p.wins || 0, // premios ganados en esta sala, sumando todas las rondas
+      keptCards: !!p.keptCards, // siguen siendo los de la ronda anterior
       online: p.online !== false,
     })),
   };
@@ -309,6 +346,7 @@ LINES.push([4, 8, 12, 16, 20]);
 const GAME_MODES = ['linea', 'doble-linea', 'carton-lleno', 'linea-completa', 'esquinas', 'marco', 'x'];
 // Voces de narración disponibles (cada una en public/audio/<id>/).
 const VOICE_IDS = ['salome', 'gonzalo', 'dalia', 'jorge', 'elvira', 'alvaro', 'elena', 'tomas'];
+const REACTIONS = ['👏', '🎉', '😂', '😱', '❤️'];
 // Objetivos de cada modo (en orden: se premian uno tras otro)
 const MODE_GOALS = {
   linea: ['linea'],
@@ -341,6 +379,32 @@ function evaluateCard(card, markedSet) {
   };
 }
 
+// Conjuntos de casillas que cumplen cada objetivo (para saber cuánto falta).
+const ALL_CELLS = Array.from({ length: 25 }, (_, i) => i);
+const union = (a, b) => [...new Set([...a, ...b])];
+const GOAL_SETS = {
+  linea: LINES,
+  'doble-linea': LINES.flatMap((a, i) => LINES.slice(i + 1).map((b) => union(a, b))),
+  'carton-lleno': [ALL_CELLS],
+  esquinas: [CORNER_CELLS],
+  marco: [BORDER_CELLS],
+  x: [union(LINES[10], LINES[11])],
+};
+
+// "¡A Ana le falta 1!": se avisa a la sala una sola vez por jugador y premio, y solo si
+// el número que espera todavía no ha salido.
+function announceAlmost(room, player, card, markedSet) {
+  const goal = (MODE_GOALS[room.gameMode] || []).find((g) => !room.winners[g]);
+  if (!goal || player.almost?.has(goal)) return;
+  const near = GOAL_SETS[goal].some((cells) => {
+    const missing = cells.filter((i) => !card.cells[i].free && !markedSet.has(i));
+    return missing.length === 1 && !room.calledNumbers.includes(card.cells[missing[0]].num);
+  });
+  if (!near) return;
+  player.almost = (player.almost || new Set()).add(goal);
+  io.to(room.id).emit('almost', { pid: player.pid, name: player.name, goal });
+}
+
 // Entrega el premio de un objetivo y avisa a todos. Devuelve false si no le toca.
 // Empates: mientras no salga otra balota, quien también complete la jugada comparte
 // el premio (no gana solo el que toca más rápido la pantalla).
@@ -354,7 +418,8 @@ function awardPrize(room, socket, goal, player, cardIndex, cells) {
     room.winners[goal] = prize;
   }
   prize.players.push({ pid: player.pid, name: player.name });
-  io.to(room.id).emit('winner', { goal, ...prizeSummary(prize) });
+  player.wins = (player.wins || 0) + 1;
+  io.to(room.id).emit('winner', { goal, ...prizeSummary(prize), pids: prize.players.map((p) => p.pid) });
   if (socket) socket.emit('winHighlight', { goal, cardIndex, cells });
   if (gameFinished(room)) { // objetivo final: se detiene el sorteo y termina la ronda
     stopAutoDraw(room);
@@ -476,6 +541,7 @@ io.on('connection', (socket) => {
         winners: {},
         gameMode: 'linea-completa',
         voice: VOICE_IDS.includes(data?.voice) ? data.voice : 'salome',
+        cardsPerPlayer: [1, 2, 3, 4].includes(data?.cards) ? data.cards : 0,
         autoDraw: false,
         autoSpeed: 'normal',
         autoTimer: null,
@@ -489,6 +555,7 @@ io.on('connection', (socket) => {
       socket.data.roomId = roomId;
       socket.data.playerKey = key;
       socket.join(roomId);
+      dealShared(room);
       emitRoom(room);
       cb?.({ ok: true, roomId, key });
     } catch (e) {
@@ -528,6 +595,7 @@ io.on('connection', (socket) => {
       // Si el cantor está desconectado, el recién llegado toma el rol (salvo si es espectador).
       if (!spectator && room.players.get(room.hostKey)?.online !== true) room.hostKey = key;
       socket.emit('chatLog', room.chat || []);
+      dealShared(room);
       emitRoom(room);
       cb?.({ ok: true, roomId, key, spectator, isHost: key === room.hostKey });
     } catch (e) {
@@ -650,26 +718,23 @@ io.on('connection', (socket) => {
       return cb?.({ ok: false, error: 'Estás de espectador. Podrás jugar en la próxima ronda.' });
     }
 
-    const count = Math.min(4, Math.max(1, Number(data?.count) || 1));
-    // Evitar cartones repetidos dentro de la sala (la probabilidad es ínfima, pero se garantiza).
-    const used = new Set();
-    for (const other of room.players.values()) {
-      if (other === player) continue;
-      for (const c of other.cards) used.add(cardSignature(c));
-    }
-    const cards = [];
-    for (let i = 0; i < count; i++) {
-      let card = generateCard();
-      let tries = 0;
-      while (used.has(cardSignature(card)) && tries++ < 50) card = generateCard();
-      used.add(cardSignature(card));
-      cards.push(card);
-    }
-    player.cards = cards;
-    player.spectator = false;
-    player.marked = player.cards.map(() => new Set());
+    // Si el cantor fijó la cantidad, manda esa; aquí solo se cambian por otros al azar.
+    dealCards(room, player, room.cardsPerPlayer || Math.min(4, Math.max(1, Math.floor(Number(data?.count)) || 1)));
     emitRoom(room);
     sendYourCards(socket, room, player);
+    cb?.({ ok: true });
+  });
+
+  // Cuántos cartones lleva cada persona: 1 a 4 (iguales para todos) o 0 (cada quien elige).
+  socket.on('setCardsPerPlayer', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede elegir los cartones por persona.' });
+    if (room.state !== 'lobby') return cb?.({ ok: false, error: 'La partida ya empezó.' });
+    if (![0, 1, 2, 3, 4].includes(data?.count)) return cb?.({ ok: false, error: 'Cantidad de cartones no válida.' });
+    room.cardsPerPlayer = data.count;
+    dealShared(room);
+    emitRoom(room);
     cb?.({ ok: true });
   });
 
@@ -716,6 +781,18 @@ io.on('connection', (socket) => {
     cb?.({ ok: true });
   });
 
+  // Reacción rápida: vuela por la pantalla de todos y no queda en el chat.
+  socket.on('react', (data, cb) => {
+    const ctx = getRoomPlayer();
+    if (!ctx) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    const { room, player } = ctx;
+    const now = Date.now();
+    if (!REACTIONS.includes(data?.emoji) || now - (player.lastReactAt || 0) < 300) return cb?.({ ok: false });
+    player.lastReactAt = now;
+    io.to(room.id).emit('reaction', { name: player.name, emoji: data.emoji });
+    cb?.({ ok: true });
+  });
+
   socket.on('startGame', (data, cb) => {
     const room = rooms.get(socket.data.roomId);
     if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
@@ -748,7 +825,10 @@ io.on('connection', (socket) => {
     room.roundStartedAt = Date.now();
     room.roundEndedAt = 0;
     room.state = 'playing';
-    for (const p of room.players.values()) p.marked = p.cards.map(() => new Set());
+    for (const p of room.players.values()) {
+      p.marked = p.cards.map(() => new Set());
+      p.almost = null;
+    }
 
     emitRoom(room);
     for (const p of room.players.values()) {
@@ -832,6 +912,7 @@ io.on('connection', (socket) => {
     for (const goal of MODE_GOALS[room.gameMode] || []) {
       if (ach[goal]) awardPrize(room, socket, goal, player, cardIndex, ach[goal]);
     }
+    if (mark) announceAlmost(room, player, card, set);
     cb?.({ ok: true });
   });
 
@@ -878,6 +959,7 @@ io.on('connection', (socket) => {
     room.roundStartedAt = 0;
     room.roundEndedAt = 0;
     for (const p of room.players.values()) {
+      p.keptCards = keepCards && p.cards.length > 0;
       if (keepCards) {
         p.marked = p.cards.map(() => new Set());
       } else {
@@ -885,6 +967,7 @@ io.on('connection', (socket) => {
         p.marked = [];
       }
     }
+    dealShared(room);
     emitRoom(room);
     cb?.({ ok: true, kept: keepCards });
   });

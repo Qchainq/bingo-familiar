@@ -113,6 +113,115 @@ test('quien llega cuando el cantor está caído sabe que ahora dirige', async ()
   assert.equal(eva.isHost, false);
 });
 
+test('"le falta 1" se avisa una sola vez, y no si el número ya salió', async () => {
+  const { host, all: [ana, luis], room, card } = await h.tiedGame(['Ana', 'Luis'], 'esquinas');
+  const seen = [];
+  luis.socket.on('almost', (d) => seen.push(`${d.name}:${d.goal}`));
+  await h.draw(host, room, h.numsOf(card, [0, 4, 20]));
+  for (const i of [0, 4]) await h.mark(ana, i);
+  await luis.send('markCell', { cardIndex: 0, cellIndex: 0, marked: true });
+  assert.deepEqual(seen, [], 'con dos por completar no se avisa');
+  await h.mark(ana, 20);
+  await h.until('se avisa', () => seen.length === 1);
+  await h.mark(ana, 20, false);
+  await h.mark(ana, 20);
+  await h.draw(host, room, h.numsOf(card, [24]));
+  for (const i of [4, 20]) await h.mark(luis, i); // le falta la 24, que ya salió
+  await h.mark(luis, 24);
+  await h.until('gana', () => luis.winners.length > 0);
+  assert.deepEqual(seen, ['Ana:esquinas']);
+});
+
+test('los premios se suman entre rondas, también en empate', async () => {
+  const { host, all: [ana, luis], room, card } = await h.tiedGame(['Ana', 'Luis'], 'esquinas');
+  const corners = [0, 4, 20, 24];
+  await h.draw(host, room, h.numsOf(card, corners));
+  for (const c of [ana, luis]) for (const i of corners) await h.mark(c, i);
+  await h.until('empate', () => host.winners.length === 2);
+  assert.equal(host.winners.at(-1).pids.length, 2);
+  await host.send('resetGame', { keepCards: true });
+  await host.send('startGame');
+  await h.draw(host, room, h.numsOf(card, corners));
+  for (const i of corners) await h.mark(luis, i);
+  await h.until('otro premio', () => host.winners.length === 3);
+  assert.deepEqual(host.room.players.map((p) => `${p.name} ${p.wins}`), ['Ana 1', 'Luis 2']);
+});
+
+const cardsOf = (roomId) => Object.fromEntries([...h.rooms.get(roomId).players.values()].map((p) => [p.name, p.cards]));
+const amounts = (roomId) => Object.fromEntries(Object.entries(cardsOf(roomId)).map(([n, c]) => [n, c.length]));
+
+test('misma cantidad para todos: les llega a quienes están, a los caídos y a quien entra después', async () => {
+  const host = await h.createRoom('Ana', { cards: 2 });
+  const luis = await h.joinRoom(host.roomId, 'Luis');
+  const eva = await h.joinRoom(host.roomId, 'Eva');
+  assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 2 });
+  eva.socket.disconnect();
+  await h.until('Eva queda desconectada', () => [...h.rooms.get(host.roomId).players.values()].some((p) => !p.online));
+
+  assert.equal((await luis.send('setCardsPerPlayer', { count: 4 })).ok, false, 'solo el cantor');
+  for (const count of [5, -1, 1.5, '3', undefined]) assert.equal((await host.send('setCardsPerPlayer', { count })).ok, false);
+  assert.equal((await host.send('setCardsPerPlayer', { count: 3 })).ok, true);
+  await h.joinRoom(host.roomId, 'Beto');
+  assert.deepEqual(amounts(host.roomId), { Ana: 3, Luis: 3, Eva: 3, Beto: 3 });
+
+  const all = Object.values(cardsOf(host.roomId)).flat().map((c) => c.cells.map((x) => x.num).join());
+  assert.equal(new Set(all).size, 12, 'la misma cantidad, pero ningún cartón repetido');
+  assert.equal((await host.send('startGame')).ok, true, 'se puede empezar sin que nadie elija');
+  assert.equal((await host.send('setCardsPerPlayer', { count: 1 })).ok, false, 'no se cambia a mitad de partida');
+});
+
+test('con la cantidad fijada nadie puede llevar más, pero sí cambiar los suyos', async () => {
+  const host = await h.createRoom('Ana', { cards: 2 });
+  const luis = await h.joinRoom(host.roomId, 'Luis');
+  const before = cardsOf(host.roomId);
+  assert.equal((await luis.send('setCards', { count: 4 })).ok, true);
+  const now = cardsOf(host.roomId);
+  assert.equal(now.Luis.length, 2);
+  assert.ok(now.Luis.every((c) => !before.Luis.includes(c)), 'son otros');
+  assert.equal(now.Ana, before.Ana, 'los de los demás no se tocan');
+});
+
+test('el cantor que solo dirige no recibe cartones', async () => {
+  const host = await h.createRoom('Ana', { cards: 2, play: false });
+  await h.joinRoom(host.roomId, 'Luis');
+  assert.deepEqual(amounts(host.roomId), { Ana: 0, Luis: 2 });
+});
+
+test('nueva ronda con cantidad fijada: el espectador entra igual que todos', async () => {
+  const host = await h.createRoom('Ana', { cards: 2 });
+  await h.joinRoom(host.roomId, 'Luis');
+  await host.send('startGame');
+  const eva = await h.joinRoom(host.roomId, 'Eva');
+  assert.equal(eva.spectator, true);
+  assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 0 });
+  const before = cardsOf(host.roomId);
+
+  await host.send('resetGame', { keepCards: true });
+  assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 2 });
+  assert.equal(cardsOf(host.roomId).Luis, before.Luis, 'con "mismos cartones" se conservan');
+  assert.deepEqual(host.room.players.map((p) => p.keptCards), [true, true, false]);
+
+  await host.send('startGame');
+  await host.send('resetGame', { keepCards: false });
+  assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 2 });
+  assert.notEqual(cardsOf(host.roomId).Luis, before.Luis, 'con "cartones nuevos" cambian');
+});
+
+test('en modo libre cada quien elige, y al volver a fijar todos quedan iguales', async () => {
+  const host = await h.createRoom('Ana', { cards: 2 });
+  const luis = await h.joinRoom(host.roomId, 'Luis');
+  await host.send('setCardsPerPlayer', { count: 0 });
+  await luis.send('setCards', { count: 4 });
+  const eva = await h.joinRoom(host.roomId, 'Eva');
+  assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 4, Eva: 0 });
+  assert.match((await host.send('startGame')).error, /Eva/);
+  await eva.send('setCards', { count: 1 });
+  const ana = cardsOf(host.roomId).Ana;
+  await host.send('setCardsPerPlayer', { count: 2 });
+  assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 2 });
+  assert.equal(cardsOf(host.roomId).Ana, ana, 'a quien ya tenía 2 no se le cambian');
+});
+
 test('consultar una sesión no entra a la sala ni avisa a nadie', async () => {
   const host = await h.createRoom('Ana');
   const c = await h.client();

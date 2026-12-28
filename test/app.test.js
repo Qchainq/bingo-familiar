@@ -111,7 +111,7 @@ test('el cartel de ¡LÍNEA! se quita solo al salir la siguiente balota', async 
   page.$$('.cell.called').forEach((c) => c.click());
   await h.until('sale el cartel', () => page.visible('#winOverlay'));
   assert.equal(page.text('#winTitle'), '¡LÍNEA!');
-  assert.match(page.text('#winnerStrip'), /Línea: Mateo/);
+  await h.until('queda en la franja', () => /Línea: Mateo/.test(page.text('#winnerStrip')));
   await h.draw(host, room, [me.cards[0].cells[5].num]);
   await h.until('se quita el cartel', () => !page.visible('#winOverlay'));
 });
@@ -125,9 +125,9 @@ test('el empate se anuncia con los dos nombres', async () => {
   for (const i of row) await h.mark(host, i);
   await h.until('se habilitan las cinco', () => page.$$('.cell.called').length === 5);
   page.$$('.cell.called').forEach((c) => c.click());
-  await h.until('se anuncia', () => page.text('#winName') === '¡Rosa y Mateo!');
+  await h.until('se anuncia', () => page.text('#winText') === 'Premio compartido: Rosa y Mateo');
   assert.equal(page.text('#winTitle'), '¡LÍNEA! ¡EMPATE!');
-  assert.equal(page.text('#winText'), 'completaron una línea');
+  assert.equal(page.text('#winName'), '¡Ganaste!');
 });
 
 test('la confirmación de cartones no se borra cuando entra alguien', async () => {
@@ -161,6 +161,8 @@ test('ronda completa desde la página del cantor: crear, jugar y otra ronda', as
   page.click('#btnCreate');
   await h.until('entra a su sala', () => page.view() === 'lobby');
   const code = page.text('#lobbyCode');
+  page.click('#sharedCount [data-count="0"]'); // libre: cada quien elige los suyos
+  await h.until('puede elegir los suyos', () => page.visible('#cardCount'));
   const ana = await h.joinRoom(code, 'Ana');
   page.click('#cardCount [data-count="2"]');
   await h.until('avisa quién falta', () => page.text('#lobbyReady') === 'Faltan cartones: Ana');
@@ -179,15 +181,48 @@ test('ronda completa desde la página del cantor: crear, jugar y otra ronda', as
   assert.equal(page.$('#cardCount .active').dataset.count, '2');
 });
 
+test('el cantor fija cuántos cartones lleva cada quien y a todos les llegan', async () => {
+  const host = track(await h.openPage('/', { name: 'Lucía' }));
+  host.click('#btnShowCreate');
+  host.click('#btnCreate');
+  await h.until('entra a su sala', () => host.view() === 'lobby');
+  const player = track(await h.joinWithPage(host.text('#lobbyCode'), 'Mateo'));
+  await h.until('sala nueva: uno para cada quien', () => player.text('#cardsSaved') === 'Juegas con 1 cartón, igual que todos.');
+
+  host.click('#sharedCount [data-count="3"]');
+  await h.until('al jugador le llegan 3', () => player.text('#cardsSaved') === 'Juegas con 3 cartones, igual que todos.');
+  assert.equal(host.text('#cardsSaved'), 'Todos llevan 3 cartones, cada quien con números distintos.');
+  assert.equal(host.$('#sharedCount .active').dataset.count, '3');
+  assert.equal(host.visible('#cardCount'), false, 'el cantor tampoco elige aparte');
+  assert.equal(player.visible('#cardCount'), false, 'el jugador no elige cantidad');
+  assert.equal(player.visible('#sharedCount'), false, 'solo el cantor la cambia');
+  assert.equal(host.text('#lobbyReady'), '2 jugadores listos');
+
+  const me = [...h.rooms.get(host.text('#lobbyCode')).players.values()].find((p) => p.name === 'Mateo');
+  const before = me.cards;
+  player.click('#btnSwapCards');
+  await h.until('recibe otros cartones', () => me.cards !== before);
+  assert.equal(me.cards.length, 3, 'la misma cantidad');
+
+  host.click('#btnStart');
+  await h.until('ve sus 3 cartones', () => player.view() === 'game' && player.$$('.cell').length === 75);
+  host.click('#btnReset');
+  assert.equal(host.text('#confirmNewText'), 'Todos reciben 3 cartones con otros números.');
+  host.click('#btnConfirmOk');
+  await h.until('vuelven a la sala', () => player.view() === 'lobby' && host.view() === 'lobby');
+  assert.equal(player.text('#cardsSaved'), 'Juegas con 3 cartones, igual que todos.');
+});
+
 test('quien solo dirige ve el tablero y no le piden cartones', async () => {
   const page = track(await h.openPage('/', { name: 'Lucía' }));
   page.click('#btnShowCreate');
   page.click('#roleSelect [data-play="false"]');
   page.click('#btnCreate');
   await h.until('entra a su sala', () => page.view() === 'lobby');
-  assert.equal(page.visible('#cardsBox'), false);
-  const ana = await h.joinRoom(page.text('#lobbyCode'), 'Ana');
-  await ana.send('setCards', { count: 1 });
+  assert.equal(page.visible('#sharedCount'), true, 'pero sí fija los de los demás');
+  assert.equal(page.visible('#cardCount'), false);
+  assert.equal(page.visible('#btnSwapCards'), false);
+  await h.joinRoom(page.text('#lobbyCode'), 'Ana');
   await h.until('Ana lista', () => page.text('#lobbyReady') === '1 jugador listo');
   assert.equal(page.text('#playerCount'), '1');
   page.click('#btnStart');

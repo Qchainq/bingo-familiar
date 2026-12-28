@@ -14,6 +14,8 @@ const state = {
   room: null, // último estado de la sala
   cards: [], // mis cartones
   marked: [], // array de Set (índices marcados por cartón)
+  cardFocus: 0, // en el celular, con 3 o 4 cartones: cuál se ve en grande
+  cardsView: 'one', // 'one' = uno grande y los demás en miniatura; 'all' = todos a la vez
   lastBallSeq: 0,
   winHighlight: null, // { cardIndex, cells: Set } para resaltar el cartón ganador
   spinning: false, // mientras la balota "gira" antes de revelarse
@@ -21,9 +23,11 @@ const state = {
   cardsCalled: new Set(), // números visibles como "cantados" en el cartón
   revealedSeq: 0, // hasta qué balota ya se reveló y anunció
   markedFlash: new Map(), // celdas recién marcadas (para animarlas)
-  announcedStart: false, // para decir "¡suerte para todos!" una sola vez al empezar
-  cardsKept: false, // los cartones vienen de la ronda anterior ("mismos cartones")
+  announcedStart: false, // para mostrar "¡A jugar!" una sola vez al empezar
+  nearGoal: null, // premio al que ya me falta un solo número (para avisarlo una vez)
 };
+
+try { if (localStorage.getItem('bingoCardsView') === 'all') state.cardsView = 'all'; } catch (e) { /* nada */ }
 
 let createRole = true; // rol elegido al crear la sala (true = dirigir y jugar)
 
@@ -35,15 +39,15 @@ let lastHostPid = null;
 // `mid`, las que cuentan para un segundo premio.
 const ALL_CELLS = Array.from({ length: 25 }, (_, i) => i);
 const MODES = [
+  { id: 'linea-completa', name: 'Línea + Cartón lleno', wide: true, desc: 'Dos premios: primero la línea y luego el cartón lleno.', on: [10, 11, 12, 13, 14], mid: ALL_CELLS },
   { id: 'linea', name: 'Línea', desc: 'Gana quien complete una fila, columna o diagonal.', on: [10, 11, 12, 13, 14] },
   { id: 'doble-linea', name: 'Doble línea', desc: 'Gana quien complete dos líneas.', on: [5, 6, 7, 8, 9, 15, 16, 17, 18, 19] },
   { id: 'carton-lleno', name: 'Cartón lleno', desc: 'Gana quien llene todo el cartón.', on: ALL_CELLS },
-  { id: 'linea-completa', name: 'Línea + Cartón lleno', desc: 'Dos premios: primero la línea y luego el cartón lleno.', on: [10, 11, 12, 13, 14], mid: ALL_CELLS },
   { id: 'esquinas', name: 'Cuatro esquinas', desc: 'Gana quien marque las 4 esquinas.', on: [0, 4, 20, 24] },
   { id: 'marco', name: 'Marco', desc: 'Gana quien complete el borde del cartón.', on: [0, 1, 2, 3, 4, 5, 9, 10, 14, 15, 19, 20, 21, 22, 23, 24] },
   { id: 'x', name: 'La X', desc: 'Gana quien complete las dos diagonales.', on: [0, 4, 6, 8, 12, 16, 18, 20, 24] },
 ];
-function modeOf(room) { return MODES.find((m) => m.id === room.gameMode) || MODES[3]; }
+function modeOf(room) { return MODES.find((m) => m.id === room.gameMode) || MODES[0]; }
 
 // Cartón en miniatura con las casillas que ganan en ese modo.
 function patternSvg(mode) {
@@ -99,14 +103,31 @@ const MODE_GOALS_CLIENT = {
   x: ['x'],
 };
 
-// Título, texto con un ganador y texto con empate
+// Conjuntos de casillas que cumplen cada objetivo (igual que en el servidor).
+const LINES = [
+  ...[0, 1, 2, 3, 4].map((r) => [0, 1, 2, 3, 4].map((c) => r * 5 + c)),
+  ...[0, 1, 2, 3, 4].map((c) => [0, 1, 2, 3, 4].map((r) => r * 5 + c)),
+  [0, 6, 12, 18, 24],
+  [4, 8, 12, 16, 20],
+];
+const cellsOf = (id) => MODES.find((m) => m.id === id).on;
+const GOAL_SETS = {
+  linea: LINES,
+  'doble-linea': LINES.flatMap((a, i) => LINES.slice(i + 1).map((b) => [...new Set([...a, ...b])])),
+  'carton-lleno': [ALL_CELLS],
+  esquinas: [cellsOf('esquinas')],
+  marco: [cellsOf('marco')],
+  x: [cellsOf('x')],
+};
+
+// Título, texto con un ganador, texto con empate y texto para quien ganó
 const GOAL_WIN = {
-  linea: ['¡LÍNEA!', 'completó una línea', 'completaron una línea'],
-  'doble-linea': ['¡DOBLE LÍNEA!', 'completó dos líneas', 'completaron dos líneas'],
-  'carton-lleno': ['¡BINGO!', 'llenó el cartón', 'llenaron el cartón'],
-  esquinas: ['¡4 ESQUINAS!', 'completó las cuatro esquinas', 'completaron las cuatro esquinas'],
-  marco: ['¡MARCO!', 'completó el marco del cartón', 'completaron el marco del cartón'],
-  x: ['¡LA X!', 'completó las dos diagonales', 'completaron las dos diagonales'],
+  linea: ['¡LÍNEA!', 'completó una línea', 'completaron una línea', 'Completaste una línea'],
+  'doble-linea': ['¡DOBLE LÍNEA!', 'completó dos líneas', 'completaron dos líneas', 'Completaste dos líneas'],
+  'carton-lleno': ['¡BINGO!', 'llenó el cartón', 'llenaron el cartón', 'Llenaste el cartón'],
+  esquinas: ['¡4 ESQUINAS!', 'completó las cuatro esquinas', 'completaron las cuatro esquinas', 'Completaste las cuatro esquinas'],
+  marco: ['¡MARCO!', 'completó el marco del cartón', 'completaron el marco del cartón', 'Completaste el marco del cartón'],
+  x: ['¡LA X!', 'completó las dos diagonales', 'completaron las dos diagonales', 'Completaste las dos diagonales'],
 };
 
 // ---------------------------------------------------------------------------
@@ -166,7 +187,6 @@ function resetLocal() {
   state.lastBallSeq = 0;
   state.markedFlash = new Map();
   state.announcedStart = false;
-  state.cardsKept = false;
   if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
   lastRoster = null;
   lastHostPid = null;
@@ -231,43 +251,33 @@ function ensureAudio() {
   return audioCtx;
 }
 
-function chime() {
+// Notas seguidas: todos los sonidos del juego salen de aquí.
+function tones(freqs, { type = 'sine', gain = 0.25, step = 0.12, length = 0.5 } = {}) {
   try {
     const ctx = ensureAudio();
-    const now = ctx.currentTime;
-    [660, 880].forEach((f, i) => {
+    freqs.forEach((f, i) => {
       const o = ctx.createOscillator();
       const g = ctx.createGain();
-      o.type = 'sine';
+      const t = ctx.currentTime + i * step;
+      o.type = type;
       o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, now + i * 0.12);
-      g.gain.exponentialRampToValueAtTime(0.25, now + i * 0.12 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.12 + 0.5);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gain, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + length);
       o.connect(g).connect(ctx.destination);
-      o.start(now + i * 0.12);
-      o.stop(now + i * 0.12 + 0.55);
+      o.start(t);
+      o.stop(t + length + 0.05);
     });
   } catch (e) { /* sin audio disponible */ }
 }
+const chime = () => tones([660, 880]); // sale una balota
+const fanfare = () => tones([523.25, 659.25, 783.99, 1046.5], { type: 'triangle', gain: 0.3, step: 0.14, length: 0.6 });
+const popSound = () => tones([520, 780], { gain: 0.16, step: 0.05, length: 0.12 }); // marqué un número
+const almostSound = () => tones([440, 554, 659], { type: 'triangle', gain: 0.18, step: 0.09, length: 0.25 }); // me falta 1
 
-function fanfare() {
-  try {
-    const ctx = ensureAudio();
-    const now = ctx.currentTime;
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      const t = now + i * 0.14;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.3, t + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
-      o.connect(g).connect(ctx.destination);
-      o.start(t);
-      o.stop(t + 0.65);
-    });
-  } catch (e) { /* sin audio disponible */ }
+// Vibración corta (Android; el iPhone no la permite en páginas web).
+function buzz(pattern) {
+  try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* nada */ }
 }
 
 const LETTER_SPOKEN = { B: 'be', I: 'i', N: 'ene', G: 'ge', O: 'o' };
@@ -447,13 +457,10 @@ function announceBall(ball, onStart) {
   setTimeout(start, 1600);
 }
 
-function playIntroVoice() {
-  playVoiceFile(`audio/${voiceDir()}/intro.mp3`, null, () => speak('¡Suerte para todos! ¡Primera balota!'));
-}
-
-// Escuchar la voz elegida (al seleccionarla en el lobby o con "Probar voz").
+// Escuchar la voz elegida (al seleccionarla en la sala o con "Probar"): canta un número.
 function previewVoice() {
-  playVoiceFile(`audio/${voiceDir()}/intro.mp3`, null, () => toast('No se pudo reproducir la voz.'));
+  const num = 1 + Math.floor(Math.random() * 75);
+  playVoiceFile(`audio/${voiceDir()}/ball-${num}.mp3`, null, () => toast('No se pudo reproducir la voz.'));
 }
 
 // Animación de "tómbola": la balota gira mostrando números al azar y luego se revela.
@@ -554,11 +561,10 @@ function esc(s) {
   }[c]));
 }
 
-function avatarColor(name) {
-  const colors = ['#c4164a', '#2160dd', '#0a8055', '#b95b00', '#9a2cae', '#0b7285'];
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 997;
-  return colors[h % colors.length];
+// Un color distinto por jugador, según su puesto en la sala (igual en todos los celulares).
+const AVATAR_COLORS = ['#c4164a', '#2160dd', '#0a8055', '#b95b00', '#9a2cae', '#0b7285', '#5f3dc4', '#7a4b12', '#4a5568'];
+function avatarColor(player) {
+  return AVATAR_COLORS[Math.max(0, state.room.players.indexOf(player)) % AVATAR_COLORS.length];
 }
 
 // Información del servidor (direcciones) y código QR para unirse sin escribir
@@ -689,7 +695,7 @@ function renderLobby() {
   // Modo de juego: el cantor lo elige, los demás lo ven
   const mode = modeOf(r);
   $('modeSelect').innerHTML = state.isHost
-    ? MODES.map((m) => `<button type="button" class="mode-opt${m === mode ? ' active' : ''}" data-mode="${m.id}" aria-pressed="${m === mode}">${patternSvg(m)}<span>${m.name}</span></button>`).join('')
+    ? MODES.map((m) => `<button type="button" class="mode-opt${m.wide ? ' wide' : ''}${m === mode ? ' active' : ''}" data-mode="${m.id}" aria-pressed="${m === mode}">${patternSvg(m)}<span>${m.name}</span></button>`).join('')
     : `<div class="mode-current">${patternSvg(mode)}<span>${mode.name}</span></div>`;
   setText('modeInfo', mode.desc);
 
@@ -715,38 +721,75 @@ function renderLobby() {
   const me = r.players.find((p) => p.id === socket.id);
   const mine = me ? me.cardCount : 0;
   const hostOnly = state.isHost && state.directOnly;
-  $('cardsBox').classList.toggle('hidden', hostOnly);
+  const shared = r.cardsPerPlayer || 0; // cantidad fijada para todos; 0 = cada quien elige
+  const canShare = state.isHost && r.cardsPerPlayer !== undefined;
+  $('cardsBox').classList.toggle('hidden', hostOnly && !canShare);
   $('hostOnlyNote').classList.toggle('hidden', !hostOnly);
+  setText('cardsTitle', canShare ? 'Cartones por persona' : 'Tus cartones');
+  $('sharedBox').classList.toggle('hidden', !canShare);
+  paintCount('sharedCount', shared);
+  $('ownBox').classList.toggle('hidden', hostOnly || shared > 0);
+  setText('ownNote', canShare ? 'Cada quien elige los suyos. ¿Cuántos quieres tú?' : 'Toca cuántos quieres jugar.');
   paintCount('cardCount', mine);
-  $('cardsSaved').classList.toggle('pending', !mine);
-  setText('cardsSaved', !mine ? 'Todavía no has elegido.'
-    : state.cardsKept ? 'Se conservan tus cartones para esta ronda.'
-      : `Listo: juegas con ${mine} ${mine === 1 ? 'cartón' : 'cartones'}.`);
+  $('btnSwapCards').classList.toggle('hidden', hostOnly || !shared || !mine);
+  renderMyCards(hostOnly);
+  $('cardsSaved').classList.toggle('pending', !mine && !shared);
+  setText('cardsSaved', cardsMessage(shared, mine, hostOnly, me));
 
   // Barra de abajo: cuántos están listos y, para el cantor, empezar
   const waiting = r.players.filter((p) => p.online && !p.directOnly && !p.spectator && !p.cardCount);
-  const ready = roster.filter((p) => p.cardCount > 0).length;
+  const ready = roster.filter((p) => p.cardCount > 0 && p.online !== false).length;
   $('btnStart').classList.toggle('hidden', !state.isHost);
   setText('lobbyReady', state.isHost
     ? (waiting.length ? `Faltan cartones: ${waiting.map((p) => p.name).join(', ')}` : ready ? `${ready} ${ready === 1 ? 'jugador listo' : 'jugadores listos'}` : 'Esperando jugadores')
     : (mine ? 'Esperando a que el cantor comience…' : 'Elige tus cartones para poder comenzar.'));
 }
 
+// Mis cartones en pequeño, para verlos (y cambiarlos) antes de empezar.
+function renderMyCards(hostOnly) {
+  const box = $('myCardsBox');
+  const cards = hostOnly ? [] : state.cards;
+  const ids = cards.map((c) => c.id).join(',');
+  box.classList.toggle('hidden', !cards.length);
+  if (box.dataset.cards === ids) return;
+  // Al jugador se le abren solos; al cantor no, que tiene más cosas que preparar.
+  if (!box.dataset.cards) box.open = !state.isHost;
+  box.dataset.cards = ids;
+  const head = CARD_COLS.map((l) => `<b class="${l.toLowerCase()}">${l}</b>`).join('');
+  $('myCards').innerHTML = cards.map((card, i) =>
+    `<div class="mini-card" role="img" aria-label="Cartón ${i + 1}">${head}${card.cells.map((c) => `<span>${c.free ? '★' : c.num}</span>`).join('')}</div>`).join('');
+}
+
+function winsBadge(p) { return p.wins ? `<b class="wins" title="Premios ganados">🏆${p.wins}</b>` : ''; }
+
+function cardsText(n) { return `${n} ${n === 1 ? 'cartón' : 'cartones'}`; }
+
+// Qué pasa con los cartones, en una frase. Sale siempre del estado de la sala.
+function cardsMessage(shared, mine, hostOnly, me) {
+  if (me && me.keptCards) return 'Se conservan los cartones de la ronda anterior.';
+  if (shared) {
+    return state.isHost ? `Todos llevan ${cardsText(shared)}, cada quien con números distintos.`
+      : `Juegas con ${cardsText(shared)}, igual que todos.`;
+  }
+  if (hostOnly) return 'Cada quien elige cuántos lleva.';
+  return mine ? `Listo: juegas con ${cardsText(mine)}.` : 'Todavía no has elegido.';
+}
+
+let seenPids = new Set(); // para animar solo a quien acaba de llegar
 function renderPlayerList(r, roster) {
   const list = $('playerList');
+  const seen = seenPids;
+  seenPids = new Set(roster.map((p) => p.pid));
   list.innerHTML = roster.map((p) => {
-    const tags = [];
-    if (p.isHost) tags.push('<span class="tag">Cantor</span>');
-    // Desconectado sustituye a los cartones: en el móvil las dos no dejan ver el nombre.
-    if (p.online === false) tags.push('<span class="tag tag-off">Desconectado</span>');
-    else if (p.cardCount > 0) tags.push(`<span class="tag tag-ok">${p.cardCount} ${p.cardCount === 1 ? 'cartón' : 'cartones'}</span>`);
-    else if (p.spectator) tags.push('<span class="tag">Mirando</span>');
-    else tags.push('<span class="tag tag-wait">Sin cartón</span>');
+    const [cls, status] = p.online === false ? ['off', 'Desconectado']
+      : p.cardCount > 0 ? ['ok', cardsText(p.cardCount)]
+        : p.spectator ? ['', 'Mirando'] : ['wait', 'Sin cartón'];
     // Solo el cantor: quitar a un jugador (p. ej. quien se fue sin elegir cartones
     // y está bloqueando el inicio).
     const kick = state.isHost && !p.isHost
       ? `<button type="button" class="kick-btn" data-pid="${esc(p.pid)}" data-name="${esc(p.name)}" aria-label="Quitar a ${esc(p.name)} de la sala">${icon('close')}</button>` : '';
-    return `<li class="${p.online === false ? 'off' : ''}"><span class="avatar" style="background:${avatarColor(p.name)}">${esc((p.name[0] || '?').toUpperCase())}</span><span class="p-name">${esc(p.name)}</span>${tags.join('')}${kick}</li>`;
+    const mic = p.isHost ? `<b class="mic" title="Cantor">${icon('mic')}</b>` : '';
+    return `<li class="${cls}${seen.has(p.pid) ? '' : ' new'}"><span class="avatar" style="background:${avatarColor(p)}">${esc((p.name[0] || '?').toUpperCase())}${mic}${winsBadge(p)}</span><span class="p-name">${esc(p.name)}</span><small>${status}</small>${kick}</li>`;
   }).join('');
   if (!r.players.some((p) => !p.isHost)) {
     list.insertAdjacentHTML('beforeend', '<li class="empty-note">Aún no ha entrado nadie más. Comparte el código o el enlace.</li>');
@@ -775,15 +818,16 @@ function renderGame() {
       }
     } else paintEmptyBall();
   }
-  $('gameModeIcon').innerHTML = patternSvg(mode);
-  setText('gameModeName', mode.name);
   setText('calledCount', called.length);
   setText('roundStats', roundTime());
   setText('winStats', roundStatsLine());
+  const board = r.players.filter((p) => p.wins).sort((x, y) => y.wins - x.wins);
+  $('winBoard').classList.toggle('hidden', board.reduce((n, p) => n + p.wins, 0) < 2);
+  setText('winBoard', `🏆 ${board.slice(0, 4).map((p) => `${p.name} ${p.wins}`).join(' · ')}`);
   $('infoProgressFill').style.width = `${(called.length / 75) * 100}%`;
   $('recentBalls').innerHTML = called.length
     ? called.slice(-5).reverse().map(ballHtml).join('')
-    : '<span class="recent-empty">Aún no han salido balotas</span>';
+    : `<span class="recent-empty">${state.isHost ? 'Toca «Sacar balota»' : 'Ya sale la primera…'}</span>`;
 
   renderWinnerStrip();
 
@@ -807,8 +851,72 @@ function renderGame() {
   // Jugador sin cartones (se reincorporó tarde): puede elegirlos aquí mismo.
   const latePick = !boardOnly && state.cards.length === 0;
   $('latePick').classList.toggle('hidden', !latePick);
+  const near = boardOnly ? null : closeness(r);
   if (boardOnly) renderBoard(called);
-  else renderCards();
+  else renderCards(near);
+  renderGoal(r, mode, near);
+}
+
+// Premio que se está jugando ahora (en "Línea + Cartón lleno", primero la línea).
+function currentGoal(r) {
+  return MODE_GOALS_CLIENT[modeOf(r).id].find((g) => !(r.winners && r.winners[g])) || null;
+}
+
+// Cuánto me falta para el premio en juego, en mi mejor cartón. `cells` son las casillas
+// que, si sale su número, me hacen ganar ("cartón:casilla").
+function closeness(r) {
+  const goal = currentGoal(r);
+  if (!goal || !state.cards.length) return null;
+  let missing = 25;
+  const cells = new Set();
+  const nums = new Set();
+  state.cards.forEach((card, ci) => {
+    const has = (i) => card.cells[i].free || !!(state.marked[ci] && state.marked[ci].has(i));
+    for (const set of GOAL_SETS[goal]) {
+      const left = set.filter((i) => !has(i));
+      missing = Math.min(missing, left.length);
+      if (left.length === 1 && !state.cardsCalled.has(card.cells[left[0]].num)) {
+        cells.add(`${ci}:${left[0]}`);
+        nums.add(card.cells[left[0]].num);
+      }
+    }
+  });
+  return { goal, missing, cells, nums };
+}
+
+// Primera línea de la barra: qué se está jugando y qué tan cerca estoy.
+function renderGoal(r, mode, near) {
+  const goal = currentGoal(r);
+  const label = GOAL_LABEL[goal];
+  const hot = !!(near && near.missing === 1);
+  $('gameModeIcon').innerHTML = patternSvg(MODES.find((m) => m.id === goal) || mode);
+  setText('gameModeName', !goal ? '¡Terminó la ronda!'
+    : !near ? `Se juega: ${label}`
+      : hot && near.nums.size === 1 ? `¡Solo te falta el ${[...near.nums][0]}!`
+        : hot ? `${label}: ¡te falta 1!`
+          : near.missing ? `${label}: te faltan ${near.missing}` : `¡${label}!`); // 0: recién completado, mientras llega el premio
+  document.querySelector('.dock-mode').classList.toggle('hot', hot);
+  if (hot && near.cells.size && state.nearGoal !== goal) {
+    state.nearGoal = goal;
+    almostSound();
+    buzz([30, 60, 30]);
+  }
+}
+
+// "¡A jugar!": qué hay que completar, mientras sale la primera balota.
+let startTimer = null;
+function showStartCard() {
+  const mode = modeOf(state.room);
+  $('startPattern').innerHTML = patternSvg(mode);
+  setText('startGoal', mode.desc);
+  setText('startHint', state.directOnly ? 'Saca la primera balota cuando quieras.' : 'Cuando salga un número tuyo, tócalo.');
+  $('startCard').classList.remove('hidden');
+  clearTimeout(startTimer);
+  startTimer = setTimeout(hideStartCard, 3500);
+}
+function hideStartCard() {
+  clearTimeout(startTimer);
+  $('startCard').classList.add('hidden');
 }
 
 // Jugadores durante la partida (columna en el computador, hoja de balotas en el celular).
@@ -816,8 +924,8 @@ function renderGamePlayers(r) {
   const host = r.players.find((p) => p.isHost);
   document.querySelectorAll('.cantor-name').forEach((el) => { el.textContent = host ? host.name : '—'; });
   const html = playersInGame(r).map((p) => {
-    const cards = p.cardCount ? `${p.cardCount} ${p.cardCount === 1 ? 'cartón' : 'cartones'}` : (p.spectator ? 'mirando' : '');
-    return `<li${p.online === false ? ' class="off"' : ''}><span class="dot" style="background:${avatarColor(p.name)}"></span>${esc(p.name)}<span class="ip-cards">${cards}</span></li>`;
+    const cards = p.cardCount ? cardsText(p.cardCount) : (p.spectator ? 'mirando' : '');
+    return `<li${p.online === false ? ' class="off"' : ''}><span class="dot" style="background:${avatarColor(p)}"></span>${esc(p.name)}${winsBadge(p)}<span class="ip-cards">${cards}</span></li>`;
   }).join('') || '<li class="ip-empty">Sin jugadores</li>';
   document.querySelectorAll('.info-players').forEach((el) => { el.innerHTML = html; });
 }
@@ -825,8 +933,8 @@ function renderGamePlayers(r) {
 // Tablero con los 75 números para quien no tiene cartones.
 function renderBoard(called) {
   setText('boardNote', state.spectator
-    ? 'Estás mirando esta ronda. En la próxima podrás elegir cartones y jugar.'
-    : 'Tú diriges: saca las balotas y todos marcan en su celular.');
+    ? 'Estás mirando. En la próxima ronda juegas.'
+    : 'Tú diriges: todos marcan en su celular.');
   const box = $('board');
   if (!box.children.length) {
     box.innerHTML = SPIN_LETTERS.map((l, c) => `<span class="bh">${l}</span>`
@@ -857,6 +965,9 @@ function buildCards(area) {
   if (area.dataset.cards === ids) return;
   area.dataset.cards = ids;
   area.dataset.n = state.cards.length; // la hoja de estilos reparte la pantalla según cuántos hay
+  state.cardFocus = 0;
+  $('cardThumbs').innerHTML = state.cards.map((card, ci) =>
+    `<button type="button" class="thumb" data-thumb="${ci}"><span class="thumb-map" aria-hidden="true">${'<i></i>'.repeat(25)}</span><span>Cartón ${ci + 1}</span><b class="thumb-count" aria-hidden="true"></b></button>`).join('');
   const header = CARD_COLS.map((l) => `<span class="${l.toLowerCase()}">${l}</span>`).join('');
   area.innerHTML = state.cards.map((card, ci) => {
     const cells = card.cells.map((cell, idx) =>
@@ -865,7 +976,7 @@ function buildCards(area) {
   }).join('');
 }
 
-function renderCards() {
+function renderCards(near = closeness(state.room)) {
   const area = $('cardsArea');
   const now = Date.now();
   for (const [k, t] of state.markedFlash) if (now - t > 800) state.markedFlash.delete(k);
@@ -873,6 +984,7 @@ function renderCards() {
     delete area.dataset.cards;
     area.dataset.n = 0;
     area.innerHTML = '';
+    $('cardTabs').classList.add('hidden');
     return;
   }
   buildCards(area);
@@ -885,6 +997,7 @@ function renderCards() {
     const classes = ['cell'];
     if (cell.free) classes.push('free');
     else if (state.cardsCalled.has(cell.num)) classes.push('called');
+    else if (near && near.cells.has(`${ci}:${idx}`)) classes.push('need');
     if (isMarked) {
       classes.push('marked');
       const t = state.markedFlash.get(ci + ':' + idx);
@@ -894,6 +1007,38 @@ function renderCards() {
     const cls = classes.join(' ');
     if (el.className !== cls) el.className = cls;
     if (!cell.free) el.setAttribute('aria-pressed', String(isMarked));
+  });
+  renderCardTabs(area, near);
+}
+
+// Con 3 o 4 cartones en un celular se ve uno en grande y todos en miniatura. La miniatura
+// se ilumina si a ese cartón le falta marcar un número que ya salió. Nunca se cambia de
+// cartón solo al salir una balota: alguien podría tocar justo la casilla que no era.
+function renderCardTabs(area, near) {
+  const all = state.cardsView === 'all';
+  area.dataset.view = state.cardsView;
+  $('cardTabs').classList.toggle('hidden', state.cards.length < 3);
+  $('cardTabs').classList.toggle('all', all);
+  const label = all ? 'Ver uno grande' : 'Ver todos';
+  if ($('btnCardsView').textContent !== label) $('btnCardsView').innerHTML = `${icon(all ? 'card' : 'grid')}<span>${label}</span>`;
+  [...area.children].forEach((el, ci) => el.classList.toggle('current', ci === state.cardFocus));
+  document.querySelectorAll('#cardThumbs .thumb').forEach((btn, ci) => {
+    let pending = 0;
+    const dots = btn.querySelectorAll('i');
+    state.cards[ci].cells.forEach((cell, idx) => {
+      const isMarked = cell.free || !!(state.marked[ci] && state.marked[ci].has(idx));
+      const isPending = !isMarked && state.cardsCalled.has(cell.num);
+      if (isPending) pending++;
+      dots[idx].className = isMarked ? 'on' : isPending ? 'due' : '';
+    });
+    const almost = !!near && [...near.cells].some((k) => k.startsWith(`${ci}:`));
+    btn.classList.toggle('almost', almost);
+    const current = ci === state.cardFocus;
+    btn.classList.toggle('active', current);
+    btn.classList.toggle('pending', pending > 0);
+    btn.setAttribute('aria-pressed', String(current));
+    btn.setAttribute('aria-label', `Cartón ${ci + 1}${pending ? `, ${pending} por marcar` : ''}${almost ? ', le falta 1' : ''}`);
+    btn.querySelector('.thumb-count').textContent = pending || '';
   });
 }
 
@@ -997,7 +1142,6 @@ function notifyRoster(data) {
 
 socket.on('roomUpdate', (data) => {
   notifyRoster(data);
-  const prevState = state.room ? state.room.state : null;
   state.room = data;
   refreshMyRole();
   if (state.roomId) {
@@ -1010,19 +1154,17 @@ socket.on('roomUpdate', (data) => {
       // Al volver al lobby (p. ej. tras "Reiniciar"), limpiar restos de la ronda anterior.
       const me = (data.players || []).find((p) => p.id === socket.id);
       if (me && me.cardCount === 0) { state.cards = []; state.marked = []; }
-      // Si venimos de una partida y conservamos los cartones ("otra ronda"),
-      // avisamos de que no hace falta volver a elegirlos.
-      if (prevState === 'playing') state.cardsKept = state.cards.length > 0;
       $('lobbyError').textContent = '';
       $('winOverlay').classList.add('hidden');
       $('historyModal').classList.add('hidden');
       $('confirmModal').classList.add('hidden');
+      hideStartCard();
+      state.nearGoal = null;
       showView('lobby');
     } else {
-      // Anuncio de bienvenida al empezar una partida nueva (solo en el dispositivo del cantor).
       if (!state.announcedStart && data.ballSeq === 0) {
         state.announcedStart = true;
-        if (state.isHost) setTimeout(() => playIntroVoice(), 400);
+        showStartCard();
       }
       showView('game');
     }
@@ -1037,14 +1179,18 @@ socket.on('roomUpdate', (data) => {
 socket.on('yourCards', (data) => {
   const newMarked = (data.marked || []).map((arr) => new Set(arr));
   // Registrar las celdas recién marcadas para animarlas con un "pop".
+  let fresh = false;
   if (state.cards.length === newMarked.length) {
     newMarked.forEach((set, ci) => {
       const old = state.marked[ci] || new Set();
       set.forEach((idx) => {
-        if (!old.has(idx)) state.markedFlash.set(ci + ':' + idx, Date.now());
+        if (old.has(idx)) return;
+        fresh = true;
+        state.markedFlash.set(ci + ':' + idx, Date.now());
       });
     });
   }
+  if (fresh) { popSound(); buzz(18); }
   state.cards = data.cards || [];
   state.marked = newMarked;
   if (state.room) state.room.calledNumbers = data.calledNumbers || [];
@@ -1058,11 +1204,13 @@ socket.on('ballDrawn', (data) => {
   state.lastBallSeq = data.ballSeq;
   // Sigue el juego: el cartel del premio anterior no debe tapar los cartones.
   $('winOverlay').classList.add('hidden');
+  hideStartCard();
   startBallSpin(data.ball, data.ballSeq);
 });
 
 socket.on('winHighlight', (data) => {
   state.winHighlight = { cardIndex: data.cardIndex, cells: new Set(data.cells) };
+  state.cardFocus = data.cardIndex; // que se vea el cartón con el que ganó
   render();
 });
 
@@ -1070,14 +1218,40 @@ socket.on('winner', (data) => {
   const name = data.name; // con empate: "Ana y Luis"
   const tie = (data.names || []).length > 1;
   const win = GOAL_WIN[data.goal] || ['¡FELICIDADES!', 'ha ganado', 'han ganado'];
+  // A quien gana se le dice a él; a los demás, quién ganó.
+  const me = state.room && state.room.players.find((p) => p.id === socket.id);
+  const mine = !!me && (data.pids || []).includes(me.pid);
   $('winTitle').textContent = tie ? `${win[0]} ¡EMPATE!` : win[0];
-  $('winName').textContent = `¡${name}!`;
-  $('winText').textContent = win[tie ? 2 : 1];
+  $('winName').textContent = mine ? '¡Ganaste!' : `¡${name}!`;
+  $('winText').textContent = !mine ? win[tie ? 2 : 1] : tie ? `Premio compartido: ${name}` : win[3];
+  $('winOverlay').classList.toggle('mine', mine);
   $('winOverlay').classList.remove('hidden');
+  hideStartCard();
+  if ($('toast')) $('toast').classList.remove('show');
   fanfare();
+  buzz(mine ? [80, 60, 80, 60, 200] : 60);
   // La voz también suena solo en el dispositivo del cantor.
   if (state.isHost) speak(`¡Felicitaciones! ¡${tie ? 'Empate! ¡Ganaron' : 'Ganó'} ${name}!`);
   celebrate();
+});
+
+// A alguien le falta un solo número: que toda la mesa lo sepa.
+socket.on('almost', (data) => {
+  const me = state.room && state.room.players.find((p) => p.id === socket.id);
+  if (!me || me.pid === data.pid) return; // lo mío ya se ve en la barra y en el cartón
+  toast(`🔥 ¡A ${data.name} le falta 1! (${GOAL_LABEL[data.goal]})`);
+});
+
+// Reacciones que vuelan por la pantalla.
+socket.on('reaction', (data) => {
+  if (document.querySelectorAll('.fly').length > 14) return;
+  const el = document.createElement('div');
+  el.className = 'fly';
+  // Por los lados, para no tapar los números del cartón.
+  el.style.left = `${(Math.random() < 0.5 ? 3 : 68) + Math.random() * 12}vw`;
+  el.innerHTML = `<b>${esc(data.emoji)}</b><span>${esc(data.name)}</span>`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
 });
 
 socket.on('youWereRemoved', () => {
@@ -1116,8 +1290,12 @@ $('btnCreate').addEventListener('click', () => {
   localStorage.setItem('bingoName', name);
   clearSession();
   let savedVoice = 'salome';
-  try { savedVoice = localStorage.getItem('bingoVoice') || 'salome'; } catch (e) { /* nada */ }
-  socket.emit('createRoom', { name, play: createRole, voice: savedVoice }, (resp) => {
+  let savedCards = 1; // cartones por persona: los de la última sala que creó
+  try {
+    savedVoice = localStorage.getItem('bingoVoice') || 'salome';
+    savedCards = Number(localStorage.getItem('bingoCards') || 1);
+  } catch (e) { /* nada */ }
+  socket.emit('createRoom', { name, play: createRole, voice: savedVoice, cards: savedCards }, (resp) => {
     if (!resp.ok) return ($('homeError').textContent = resp.error);
     $('homeError').textContent = '';
     state.roomId = resp.roomId;
@@ -1234,17 +1412,29 @@ $('playerList').addEventListener('click', (e) => {
 });
 
 // Elegir cartones: tocar un número ya los guarda (en la sala o al entrar tarde).
-function chooseCards(count, onError) {
+function chooseCards(count, onError, onDone) {
   socket.emit('setCards', { count }, (resp) => {
     if (!resp.ok) return onError(resp.error);
     setText('lobbyError', '');
-    state.cardsKept = false;
-    render();
+    if (onDone) onDone();
   });
 }
 $('cardCount').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-count]');
   if (btn) chooseCards(Number(btn.dataset.count), (error) => setText('lobbyError', error));
+});
+// El cantor fija cuántos lleva cada persona (0 = libre). Se recuerda para la próxima sala.
+$('sharedCount').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-count]');
+  if (!btn) return;
+  const count = Number(btn.dataset.count);
+  socket.emit('setCardsPerPlayer', { count }, (resp) => {
+    setText('lobbyError', resp.ok ? '' : resp.error);
+    if (resp.ok) try { localStorage.setItem('bingoCards', String(count)); } catch (err) { /* nada */ }
+  });
+});
+$('btnSwapCards').addEventListener('click', () => {
+  chooseCards(0, (error) => setText('lobbyError', error), () => toast('Listo: recibiste cartones con otros números.'));
 });
 $('lateCardCount').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-count]');
@@ -1322,6 +1512,9 @@ $('btnMore').addEventListener('click', () => {
 });
 
 $('btnReset').addEventListener('click', () => {
+  const shared = state.room && state.room.cardsPerPlayer;
+  setText('confirmNewTitle', shared ? 'Cartones nuevos' : 'Elegir de nuevo');
+  setText('confirmNewText', shared ? `Todos reciben ${cardsText(shared)} con otros números.` : 'Cada quien vuelve a escoger cuántos cartones quiere.');
   $('confirmModal').classList.remove('hidden');
 });
 
@@ -1342,16 +1535,34 @@ $('btnConfirmKeep').addEventListener('click', () => {
   });
 });
 
-$('btnClaim').addEventListener('click', () => {
-  socket.emit('claimBingo', {}, (resp) => {
-    if (!resp.ok) toast(resp.error);
-  });
+// El cantor abre las reacciones con 😀; los demás las tienen siempre a mano.
+function setReactOpen(open) {
+  $('gameActions').classList.toggle('react-open', open);
+  $('btnReact').setAttribute('aria-expanded', String(open));
+}
+$('btnReact').addEventListener('click', () => setReactOpen(!$('gameActions').classList.contains('react-open')));
+$('reactBar').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-emoji]');
+  if (!btn) return;
+  socket.emit('react', { emoji: btn.dataset.emoji });
+  setReactOpen(false);
 });
 
 // Un toque repetido sin querer (doble toque) no debe deshacer la marca recién puesta.
 const REPEAT_TAP_MS = 700;
 const lastTap = new Map(); // "cartón:casilla" -> momento del último toque aceptado
 
+$('cardThumbs').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-thumb]');
+  if (!btn) return;
+  state.cardFocus = Number(btn.dataset.thumb);
+  renderCards();
+});
+$('btnCardsView').addEventListener('click', () => {
+  state.cardsView = state.cardsView === 'all' ? 'one' : 'all';
+  try { localStorage.setItem('bingoCardsView', state.cardsView); } catch (e) { /* nada */ }
+  renderCards();
+});
 $('cardsArea').addEventListener('click', (e) => {
   const cell = e.target.closest('.cell');
   if (!cell || !state.room) return;
@@ -1359,7 +1570,11 @@ $('cardsArea').addEventListener('click', (e) => {
   const idx = Number(cell.dataset.cell);
   const c = state.cards[ci]?.cells[idx];
   if (!c || c.free) return;
-  if (!state.cardsCalled.has(c.num)) return toast('Ese número todavía no ha salido.');
+  if (!state.cardsCalled.has(c.num)) {
+    cell.classList.add('nope');
+    setTimeout(() => cell.classList.remove('nope'), 320);
+    return toast('Ese número todavía no ha salido.');
+  }
   const key = ci + ':' + idx;
   const now = Date.now();
   if (now - (lastTap.get(key) || 0) < REPEAT_TAP_MS) return;

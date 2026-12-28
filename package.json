@@ -1,6 +1,6 @@
 {
   "name": "bingo-familiar",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Bingo familiar multidispositivo para jugar en la misma red Wi-Fi",
   "main": "server.js",
   "scripts": {
