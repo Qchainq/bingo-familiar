@@ -3,6 +3,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const express = require('express');
 const compression = require('compression');
 const { Server } = require('socket.io');
@@ -15,7 +16,12 @@ const io = new Server(server, {
 });
 
 const PORT = process.env.PORT || 3000;
-const CLEANUP_MS = 10 * 60 * 1000; // sala vacía se borra tras 10 min
+// Tiempos del juego (ms). Van juntos para que las pruebas puedan acortarlos.
+const TIMING = {
+  cleanup: 10 * 60 * 1000, // sala vacía se borra tras 10 min
+  drawGap: 1200, // pausa mínima entre dos balotas manuales
+  prizePause: 8000, // respiro del sorteo automático tras un premio intermedio
+};
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
@@ -30,6 +36,26 @@ function assetVersion() {
   }
   return Math.floor(v).toString(36);
 }
+
+// Versión que se muestra en la app para comprobar qué está publicado: número de
+// package.json, commit (Render lo da en RENDER_GIT_COMMIT; en local se pregunta a git)
+// y fecha de ese commit. El "+" indica cambios locales sin confirmar.
+function buildInfo() {
+  const git = (...args) => {
+    try {
+      return execFileSync('git', args, { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim();
+    } catch (e) { return ''; }
+  };
+  const deployed = (process.env.RENDER_GIT_COMMIT || '').slice(0, 7);
+  const dirty = !deployed && git('status', '--porcelain', '--untracked-files=no') ? '+' : '';
+  const commit = deployed || git('rev-parse', '--short=7', 'HEAD');
+  return {
+    version: require('./package.json').version,
+    commit: commit && commit + dirty,
+    date: git('log', '-1', '--format=%cd', '--date=format:%d/%m/%Y'),
+  };
+}
+const BUILD = buildInfo();
 
 // Comprimir respuestas (gzip al máximo) para que cargue más rápido por internet.
 app.use(compression({ level: 9 }));
@@ -96,12 +122,15 @@ app.use(express.static(PUBLIC_DIR, {
 
 // Información de conexión para la interfaz (direcciones y nombre .local).
 app.get('/info', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const hostname = os.hostname().replace(/\.local$/i, '');
   res.json({
     hostname,
     localName: `${hostname}.local`,
     port: PORT,
     urls: localAddresses().map((ip) => `http://${ip}:${PORT}`),
+    ...BUILD,
+    assets: assetVersion(),
   });
 });
 
@@ -184,9 +213,21 @@ const rooms = new Map();
 //   id, hostKey, players: Map(playerKey -> player),
 //   state: 'lobby' | 'playing',
 //   calledNumbers: [], remainingBalls: [], currentBall: null, ballSeq: 0,
-//   winners: { line: null, full: null }, autoDraw, autoTimer, cleanupTimer
+//   winners: { objetivo: { ballSeq, players: [{ pid, name }] } }, autoDraw, autoTimer, cleanupTimer
 // }
 // player = { key, id (socket actual o null), name, hostPlays, online, cards, marked }
+
+// "Ana", "Ana y Luis", "Ana, Luis y Marta"
+function joinNames(names) {
+  if (names.length < 2) return names[0] || '';
+  return `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}`;
+}
+
+// Lo que se publica de un premio: puede tener varios ganadores si hubo empate.
+function prizeSummary(prize) {
+  const names = prize.players.map((p) => p.name);
+  return { name: joinNames(names), names };
+}
 
 function roomState(room) {
   return {
@@ -203,7 +244,7 @@ function roomState(room) {
     gameMode: room.gameMode || 'linea-completa',
     voice: room.voice || 'salome',
     winners: Object.fromEntries(
-      Object.entries(room.winners || {}).map(([goal, name]) => [goal, { name }])
+      Object.entries(room.winners || {}).map(([goal, prize]) => [goal, prizeSummary(prize)])
     ),
     players: [...room.players.values()].map((p) => ({
       id: p.id,
@@ -211,6 +252,7 @@ function roomState(room) {
       name: p.name,
       isHost: p.key === room.hostKey,
       spectator: !!p.spectator,
+      directOnly: !!p.directOnly,
       cardCount: p.cards.length,
       online: p.online !== false,
     })),
@@ -246,7 +288,15 @@ function scheduleCleanup(room) {
       stopAutoDraw(room);
       rooms.delete(room.id);
     }
-  }, CLEANUP_MS);
+  }, TIMING.cleanup);
+}
+
+// Si ya no queda nadie conectado: se detiene el sorteo (nadie lo vería) y se
+// programa el borrado de la sala. Se llama siempre que alguien se va o se cae.
+function handleIfEmpty(room) {
+  if ([...room.players.values()].some((p) => p.online)) return;
+  stopAutoDraw(room);
+  scheduleCleanup(room);
 }
 
 const LINES = [];
@@ -291,18 +341,30 @@ function evaluateCard(card, markedSet) {
   };
 }
 
-// Declara un ganador para un objetivo (si aún no existe) y avisa a todos.
-function declareWinner(room, socket, goal, name, cardIndex, cells) {
-  if (room.winners[goal]) return;
-  room.winners[goal] = name;
-  io.to(room.id).emit('winner', { goal, name });
+// Entrega el premio de un objetivo y avisa a todos. Devuelve false si no le toca.
+// Empates: mientras no salga otra balota, quien también complete la jugada comparte
+// el premio (no gana solo el que toca más rápido la pantalla).
+function awardPrize(room, socket, goal, player, cardIndex, cells) {
+  let prize = room.winners[goal];
+  if (prize) {
+    if (prize.ballSeq !== room.ballSeq) return false; // ya salió otra balota
+    if (prize.players.some((p) => p.pid === player.pid)) return false; // ya lo tiene
+  } else {
+    prize = { ballSeq: room.ballSeq, players: [] };
+    room.winners[goal] = prize;
+  }
+  prize.players.push({ pid: player.pid, name: player.name });
+  io.to(room.id).emit('winner', { goal, ...prizeSummary(prize) });
   if (socket) socket.emit('winHighlight', { goal, cardIndex, cells });
-  const goals = MODE_GOALS[room.gameMode] || [];
-  if (goals[goals.length - 1] === goal) { // objetivo final: se detiene el sorteo y termina la ronda
+  if (gameFinished(room)) { // objetivo final: se detiene el sorteo y termina la ronda
     stopAutoDraw(room);
     if (!room.roundEndedAt) room.roundEndedAt = Date.now();
+  } else if (room.autoDraw) {
+    // Premio intermedio: un respiro para celebrar y para que canten los empates.
+    scheduleAutoStep(room, TIMING.prizePause);
   }
   emitRoom(room);
+  return true;
 }
 
 // ¿Ya se completó el objetivo final del modo?
@@ -354,18 +416,20 @@ function autoInterval(room) {
   return min + Math.random() * (max - min);
 }
 
+// Programa la próxima balota automática (sustituye a la que estuviera pendiente).
+function scheduleAutoStep(room, delay) {
+  clearTimeout(room.autoTimer);
+  room.autoTimer = setTimeout(() => {
+    room.autoTimer = null;
+    if (room.autoDraw && drawOne(room)) scheduleAutoStep(room, autoInterval(room));
+  }, delay);
+}
+
 // Sorteo automático: saca balotas con pausas aleatorias (como una tómbola real).
 function startAutoDraw(room) {
-  if (room.autoTimer || room.autoDraw) return;
+  if (room.autoDraw) return;
   room.autoDraw = true;
-  const step = () => {
-    if (!room.autoDraw) return;
-    room.autoTimer = setTimeout(() => {
-      room.autoTimer = null;
-      if (drawOne(room) && room.autoDraw) step();
-    }, autoInterval(room));
-  };
-  step();
+  scheduleAutoStep(room, autoInterval(room));
 }
 
 // ---------------------------------------------------------------------------
@@ -465,10 +529,16 @@ io.on('connection', (socket) => {
       if (!spectator && room.players.get(room.hostKey)?.online !== true) room.hostKey = key;
       socket.emit('chatLog', room.chat || []);
       emitRoom(room);
-      cb?.({ ok: true, roomId, key, spectator });
+      cb?.({ ok: true, roomId, key, spectator, isHost: key === room.hostKey });
     } catch (e) {
       cb?.({ ok: false, error: 'No se pudo unir a la sala' });
     }
+  });
+
+  // ¿Sigue vivo mi lugar en esa sala? Solo consulta: no entra ni avisa a nadie.
+  socket.on('checkSession', (data, cb) => {
+    const room = rooms.get(String(data?.roomId || '').trim().toUpperCase());
+    cb?.({ ok: !!room?.players.has(String(data?.key || '')) });
   });
 
   // Volver a entrar tras perder la conexión (bloqueo del teléfono, red, etc.)
@@ -534,6 +604,7 @@ io.on('connection', (socket) => {
     }
     // Si el creador se va definitivamente, el nuevo cantor pasa a ser el dueño.
     if (room.ownerKey === key) room.ownerKey = room.hostKey;
+    handleIfEmpty(room); // los que quedan pueden estar todos desconectados
     emitRoom(room);
     cb?.({ ok: true });
   });
@@ -697,7 +768,7 @@ io.on('connection', (socket) => {
     if (gameFinished(room)) return cb?.({ ok: false, error: 'Ya hay ganador. Reinicia para una nueva ronda.' });
     if (room.remainingBalls.length === 0) return cb?.({ ok: false, error: 'Ya salieron todas las bolas.' });
     // Evita dobles clics: no se puede sacar otra balota en el mismo instante.
-    if (Date.now() - room.lastDrawAt < 1200) {
+    if (Date.now() - room.lastDrawAt < TIMING.drawGap) {
       return cb?.({ ok: false, error: 'Espera un momento antes de sacar otra balota.' });
     }
 
@@ -747,16 +818,19 @@ io.on('connection', (socket) => {
       return cb?.({ ok: false, error: 'Ese número todavía no ha salido.' });
     }
 
+    // El cliente dice cómo debe quedar la casilla, así repetir el toque no la desmarca.
+    // Sin ese dato (versión anterior de la app abierta en el móvil) se alterna.
     const set = player.marked[cardIndex];
-    if (set.has(cellIndex)) set.delete(cellIndex);
-    else set.add(cellIndex);
+    const mark = typeof data?.marked === 'boolean' ? data.marked : !set.has(cellIndex);
+    if (mark) set.add(cellIndex);
+    else set.delete(cellIndex);
 
     sendYourCards(socket, room, player);
 
     // Detección automática de premios según el modo de juego
     const ach = evaluateCard(card, set);
     for (const goal of MODE_GOALS[room.gameMode] || []) {
-      if (ach[goal]) declareWinner(room, socket, goal, player.name, cardIndex, ach[goal]);
+      if (ach[goal]) awardPrize(room, socket, goal, player, cardIndex, ach[goal]);
     }
     cb?.({ ok: true });
   });
@@ -769,18 +843,20 @@ io.on('connection', (socket) => {
     if (player.spectator) return cb?.({ ok: false, error: 'Estás de espectador en esta ronda.' });
 
     let found = false;
-    player.cards.forEach((card, i) => {
-      const ach = evaluateCard(card, player.marked[i]);
-      for (const goal of MODE_GOALS[room.gameMode] || []) {
-        if (ach[goal] && !room.winners[goal]) {
-          declareWinner(room, socket, goal, player.name, i, ach[goal]);
-          found = true;
-        }
-      }
-    });
+    let taken = null; // premio más alto que tengo completo, pero que ya estaba entregado
+    for (const goal of MODE_GOALS[room.gameMode] || []) {
+      const cells = player.cards.map((card, i) => evaluateCard(card, player.marked[i])[goal]);
+      const cardIndex = cells.findIndex(Boolean);
+      if (cardIndex < 0) continue;
+      if (awardPrize(room, socket, goal, player, cardIndex, cells[cardIndex])) found = true;
+      else taken = room.winners[goal];
+    }
 
-    if (!found) return cb?.({ ok: false, error: 'Aún no completas el objetivo del modo. Revisa tus cartones.' });
-    cb?.({ ok: true });
+    if (found) return cb?.({ ok: true });
+    if (!taken) return cb?.({ ok: false, error: 'Aún no completas el objetivo del modo. Revisa tus cartones.' });
+    const mine = taken.players.some((p) => p.pid === player.pid);
+    const next = gameFinished(room) ? '' : ' ¡Sigue por el siguiente premio!';
+    cb?.({ ok: false, error: (mine ? 'Ese premio ya es tuyo. 🎉' : `Esa jugada ya la ganó ${prizeSummary(taken).name}.`) + next });
   });
 
   socket.on('resetGame', (data, cb) => {
@@ -831,10 +907,7 @@ io.on('connection', (socket) => {
       if (next) room.hostKey = next.key;
     }
 
-    const anyone = [...room.players.values()].some((p) => p.online);
-    if (!anyone) {
-      scheduleCleanup(room);
-    }
+    handleIfEmpty(room);
     emitRoom(room);
   });
 });
@@ -853,28 +926,35 @@ function localAddresses() {
   return out;
 }
 
-server.listen(PORT, '0.0.0.0', () => {
-  const hostname = os.hostname().replace(/\.local$/i, '');
-  console.log('');
-  console.log('  🎱  BINGO FAMILIAR  🎱');
-  console.log('  ================================');
-  console.log('  Abre ESTE dispositivo (el cantor) en:');
-  console.log(`    http://localhost:${PORT}`);
-  console.log('');
-  console.log('  Y los demás dispositivos (misma Wi-Fi) en:');
-  for (const ip of localAddresses()) {
-    console.log(`    http://${ip}:${PORT}`);
-  }
-  console.log('  O con el nombre fácil (iPhone y Mac):');
-  console.log(`    http://${hostname}.local:${PORT}`);
-  console.log('  ================================');
-  console.log('');
-});
+function start() {
+  server.listen(PORT, '0.0.0.0', () => {
+    const hostname = os.hostname().replace(/\.local$/i, '');
+    console.log('');
+    console.log('  🎱  BINGO FAMILIAR  🎱');
+    console.log('  ================================');
+    console.log('  Abre ESTE dispositivo (el cantor) en:');
+    console.log(`    http://localhost:${PORT}`);
+    console.log('');
+    console.log('  Y los demás dispositivos (misma Wi-Fi) en:');
+    for (const ip of localAddresses()) {
+      console.log(`    http://${ip}:${PORT}`);
+    }
+    console.log('  O con el nombre fácil (iPhone y Mac):');
+    console.log(`    http://${hostname}.local:${PORT}`);
+    console.log('  ================================');
+    console.log('');
+  });
 
-// Red de seguridad: un error inesperado no debe tumbar el juego familiar.
-process.on('uncaughtException', (err) => {
-  console.error('[aviso] Error inesperado ignorado:', err && err.message);
-});
-process.on('unhandledRejection', (reason) => {
-  console.error('[aviso] Promesa rechazada ignorada:', reason && reason.message);
-});
+  // Red de seguridad: un error inesperado no debe tumbar el juego familiar.
+  process.on('uncaughtException', (err) => {
+    console.error('[aviso] Error inesperado ignorado:', err && err.message);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[aviso] Promesa rechazada ignorada:', reason && reason.message);
+  });
+}
+
+// `node server.js` arranca el juego; las pruebas lo cargan con require() sin arrancarlo.
+if (require.main === module) start();
+
+module.exports = { server, io, rooms, TIMING, AUTO_SPEEDS };

@@ -22,25 +22,45 @@ const state = {
   revealedSeq: 0, // hasta qué balota ya se reveló y anunció
   markedFlash: new Map(), // celdas recién marcadas (para animarlas)
   announcedStart: false, // para decir "¡suerte para todos!" una sola vez al empezar
+  cardsKept: false, // los cartones vienen de la ronda anterior ("mismos cartones")
 };
 
-let myCardCount = 1;
 let createRole = true; // rol elegido al crear la sala (true = dirigir y jugar)
 
 // Para avisar de conexiones / cambios de cantor comparando con el estado anterior.
 let lastRoster = null;
 let lastHostPid = null;
 
-// Modos de juego disponibles
+// Modos de juego. `on` son las casillas que ganan (0-24), para dibujar el patrón;
+// `mid`, las que cuentan para un segundo premio.
+const ALL_CELLS = Array.from({ length: 25 }, (_, i) => i);
 const MODES = [
-  { id: 'linea', emoji: '➖', name: 'Línea', desc: 'Gana quien complete una línea.' },
-  { id: 'doble-linea', emoji: '✌️', name: 'Doble línea', desc: 'Gana quien complete dos líneas.' },
-  { id: 'carton-lleno', emoji: '🎯', name: 'Cartón lleno', desc: 'Gana quien llene todo el cartón.' },
-  { id: 'linea-completa', emoji: '🏆', name: 'Línea + Cartón lleno', desc: 'Dos premios: primero la línea y luego el cartón lleno.' },
-  { id: 'esquinas', emoji: '⬜', name: 'Cuatro esquinas', desc: 'Gana quien marque las 4 esquinas.' },
-  { id: 'marco', emoji: '🖼️', name: 'Marco', desc: 'Gana quien complete el borde del cartón.' },
-  { id: 'x', emoji: '❌', name: 'La X', desc: 'Gana quien complete las dos diagonales.' },
+  { id: 'linea', name: 'Línea', desc: 'Gana quien complete una fila, columna o diagonal.', on: [10, 11, 12, 13, 14] },
+  { id: 'doble-linea', name: 'Doble línea', desc: 'Gana quien complete dos líneas.', on: [5, 6, 7, 8, 9, 15, 16, 17, 18, 19] },
+  { id: 'carton-lleno', name: 'Cartón lleno', desc: 'Gana quien llene todo el cartón.', on: ALL_CELLS },
+  { id: 'linea-completa', name: 'Línea + Cartón lleno', desc: 'Dos premios: primero la línea y luego el cartón lleno.', on: [10, 11, 12, 13, 14], mid: ALL_CELLS },
+  { id: 'esquinas', name: 'Cuatro esquinas', desc: 'Gana quien marque las 4 esquinas.', on: [0, 4, 20, 24] },
+  { id: 'marco', name: 'Marco', desc: 'Gana quien complete el borde del cartón.', on: [0, 1, 2, 3, 4, 5, 9, 10, 14, 15, 19, 20, 21, 22, 23, 24] },
+  { id: 'x', name: 'La X', desc: 'Gana quien complete las dos diagonales.', on: [0, 4, 6, 8, 12, 16, 18, 20, 24] },
 ];
+function modeOf(room) { return MODES.find((m) => m.id === room.gameMode) || MODES[3]; }
+
+// Cartón en miniatura con las casillas que ganan en ese modo.
+function patternSvg(mode) {
+  const cells = ALL_CELLS.map((i) => {
+    const cls = mode.on.includes(i) ? ' class="on"' : (mode.mid ? ' class="mid"' : '');
+    return `<rect${cls} x="${(i % 5) * 7}" y="${Math.floor(i / 5) * 7}" width="6" height="6" rx="1.6"/>`;
+  }).join('');
+  return `<svg class="pattern" viewBox="0 0 34 34" aria-hidden="true">${cells}</svg>`;
+}
+
+function icon(name) { return `<svg class="ico" aria-hidden="true"><use href="#i-${name}"/></svg>`; }
+
+// Balota en HTML (historial y últimas balotas).
+function ballHtml(num) {
+  const l = letterFor(num);
+  return `<span class="ball ball-${l}" title="${l} ${num}"><b>${num}</b></span>`;
+}
 
 // Voces neurales disponibles para narrar las balotas (carpetas en public/audio/<id>/).
 const VOICES = [
@@ -59,13 +79,13 @@ function voiceDir() {
   return VOICES.some((x) => x.id === v) ? v : 'salome';
 }
 
-const GOAL_META = {
-  linea: { emoji: '➖', label: 'Línea' },
-  'doble-linea': { emoji: '✌️', label: 'Doble línea' },
-  'carton-lleno': { emoji: '🎯', label: 'Cartón lleno' },
-  esquinas: { emoji: '⬜', label: '4 Esquinas' },
-  marco: { emoji: '🖼️', label: 'Marco' },
-  x: { emoji: '❌', label: 'La X' },
+const GOAL_LABEL = {
+  linea: 'Línea',
+  'doble-linea': 'Doble línea',
+  'carton-lleno': 'Cartón lleno',
+  esquinas: '4 esquinas',
+  marco: 'Marco',
+  x: 'La X',
 };
 
 // Objetivos de cada modo (mismo orden que el servidor)
@@ -79,13 +99,14 @@ const MODE_GOALS_CLIENT = {
   x: ['x'],
 };
 
+// Título, texto con un ganador y texto con empate
 const GOAL_WIN = {
-  linea: ['¡LÍNEA!', 'completó una línea 🎉'],
-  'doble-linea': ['¡DOBLE LÍNEA!', 'completó dos líneas 🎉'],
-  'carton-lleno': ['¡BINGO!', 'llenó el cartón 🎉'],
-  esquinas: ['¡4 ESQUINAS!', 'completó las cuatro esquinas 🎉'],
-  marco: ['¡MARCO!', 'completó el marco del cartón 🎉'],
-  x: ['¡LA X!', 'completó las dos diagonales 🎉'],
+  linea: ['¡LÍNEA!', 'completó una línea', 'completaron una línea'],
+  'doble-linea': ['¡DOBLE LÍNEA!', 'completó dos líneas', 'completaron dos líneas'],
+  'carton-lleno': ['¡BINGO!', 'llenó el cartón', 'llenaron el cartón'],
+  esquinas: ['¡4 ESQUINAS!', 'completó las cuatro esquinas', 'completaron las cuatro esquinas'],
+  marco: ['¡MARCO!', 'completó el marco del cartón', 'completaron el marco del cartón'],
+  x: ['¡LA X!', 'completó las dos diagonales', 'completaron las dos diagonales'],
 };
 
 // ---------------------------------------------------------------------------
@@ -104,8 +125,28 @@ function saveSession() {
   } catch (e) { /* almacenamiento no disponible */ }
 }
 
+function readSession() {
+  try {
+    const sess = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    return sess && sess.roomId && sess.key ? sess : null;
+  } catch (e) { return null; }
+}
+
 function clearSession() {
   try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* nada */ }
+}
+
+// Código del enlace o QR (?room=XXXX) con el que se abrió la página, mientras no se use.
+// Manda sobre la sesión guardada: quien escanea un QR quiere entrar a ESA sala.
+let invitedRoom = (new URLSearchParams(location.search).get('room') || '').trim().toUpperCase();
+
+// Ya se está en una sala: la invitación está usada. Se quita también de la dirección
+// para que al recargar se vuelva a la sala actual y no a la del enlace.
+function clearInvite() {
+  $('btnResume').classList.add('hidden');
+  if (!invitedRoom) return;
+  invitedRoom = '';
+  try { history.replaceState(null, '', location.pathname); } catch (e) { /* nada */ }
 }
 
 function resetLocal() {
@@ -125,6 +166,7 @@ function resetLocal() {
   state.lastBallSeq = 0;
   state.markedFlash = new Map();
   state.announcedStart = false;
+  state.cardsKept = false;
   if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
   lastRoster = null;
   lastHostPid = null;
@@ -134,8 +176,8 @@ function resetLocal() {
 // ---------------------------------------------------------------------------
 // Navegación entre pantallas
 // ---------------------------------------------------------------------------
-// Mantener la pantalla encendida mientras el cantor está en la partida:
-// si el móvil se bloquea, el navegador suspende la página y se corta la voz.
+// Mantener la pantalla encendida durante la partida, en todos los celulares: si se
+// bloquea, al cantor se le corta la voz y al jugador se le cae la conexión.
 let wakeLock = null;
 let wakeLockPending = false;
 async function requestWakeLock() {
@@ -153,17 +195,17 @@ function releaseWakeLock() {
   wakeLock = null;
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.isHost && $('view-game').classList.contains('active')) {
+  if (document.visibilityState === 'visible' && $('view-game').classList.contains('active')) {
     requestWakeLock();
   }
 });
 
 function showView(name) {
+  const changed = !$('view-' + name).classList.contains('active');
   ['home', 'lobby', 'game'].forEach((v) => $('view-' + v).classList.toggle('active', v === name));
-  if (name === 'game' && state.isHost) requestWakeLock();
+  if (changed) window.scrollTo(0, 0); // cada pantalla empieza desde arriba
+  if (name === 'game') requestWakeLock();
   else releaseWakeLock();
-  const chatFab = document.getElementById('btnChat');
-  if (chatFab) chatFab.classList.toggle('hidden', name === 'home');
 }
 
 function toast(msg) {
@@ -418,21 +460,17 @@ function previewVoice() {
 let spinTimer = null;
 const SPIN_LETTERS = ['B', 'I', 'N', 'G', 'O'];
 
+// La balota grande de arriba es la misma para cantor, jugadores y espectadores.
 function paintBall(letter, num, spinning) {
-  const big = $('currentBallBig');
-  if (big) {
-    big.innerHTML = `<div class="cb-letter ${letterClass(letter)}">${letter}</div><div class="cb-num">${num}</div>`;
-    big.classList.toggle('spinning', !!spinning);
-  }
-  if (!state.isHost) {
-    const banner = $('ballBanner');
-    if (banner) {
-      banner.classList.remove('hidden');
-      banner.classList.toggle('spinning', !!spinning);
-      $('ballBannerLetter').textContent = letter;
-      $('ballBannerNum').textContent = num;
-    }
-  }
+  const el = $('currentBall');
+  el.className = `ball ball-now ball-${letter}${spinning ? ' spinning' : ''}`;
+  el.innerHTML = `<i>${letter}</i><b>${num}</b>`;
+}
+
+function paintEmptyBall() {
+  const el = $('currentBall');
+  el.className = 'ball ball-now ball-empty';
+  el.innerHTML = '<b>?</b>';
 }
 
 function startBallSpin(ball, seq) {
@@ -449,6 +487,7 @@ function startBallSpin(ball, seq) {
       spinTimer = null;
       state.spinning = false;
       paintBall(ball.letter, ball.num, false);
+      $('currentBall').classList.add('landed');
       chime();
       // Primero la voz dice el número; el cartón se habilita después de que el sonido arranca.
       const revealedAt = Date.now();
@@ -477,7 +516,7 @@ function revealBall(seq) {
 }
 
 function celebrate() {
-  const colors = ['#ff2d78', '#ffb800', '#19b376', '#2f7bff', '#7a3cff', '#ff5f3d'];
+  const colors = ['#dc2f45', '#ffc531', '#0a8055', '#2160dd', '#9a2cae', '#ef8a17'];
   for (let i = 0; i < 40; i++) {
     const p = document.createElement('div');
     p.className = 'confetti-piece';
@@ -488,12 +527,11 @@ function celebrate() {
     document.body.appendChild(p);
     setTimeout(() => p.remove(), 4200);
   }
-  // Lluvia discreta de emojis de fiesta
-  const emojis = ['🎉', '🎊', '⭐', '🏆'];
-  for (let i = 0; i < 8; i++) {
-    const s = document.createElement('span');
-    s.className = 'confetti-piece emoji';
-    s.textContent = emojis[Math.floor(Math.random() * emojis.length)];
+  // Y unas cuantas balotas
+  for (let i = 0; i < 10; i++) {
+    const s = document.createElement('div');
+    s.className = 'confetti-piece dot';
+    s.style.background = colors[i % colors.length];
     s.style.left = Math.random() * 100 + 'vw';
     s.style.animationDelay = Math.random() * 0.8 + 's';
     s.style.animationDuration = 2.5 + Math.random() * 2 + 's';
@@ -509,10 +547,6 @@ function letterFor(n) {
   return n <= 15 ? 'B' : n <= 30 ? 'I' : n <= 45 ? 'N' : n <= 60 ? 'G' : 'O';
 }
 
-function letterClass(l) {
-  return 'col-' + l;
-}
-
 // Escapar texto para insertarlo con innerHTML de forma segura.
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -521,7 +555,7 @@ function esc(s) {
 }
 
 function avatarColor(name) {
-  const colors = ['#ff2d78', '#2f7bff', '#19b376', '#ff9e00', '#7a3cff', '#0ea5e9'];
+  const colors = ['#c4164a', '#2160dd', '#0a8055', '#b95b00', '#9a2cae', '#0b7285'];
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 997;
   return colors[h % colors.length];
@@ -583,16 +617,30 @@ function renderQR(url, targetId, cell) {
     const qr = qrcode(0, 'M');
     qr.addData(url);
     qr.make();
-    box.innerHTML = qr.createImgTag(cell || 4, 4);
+    box.innerHTML = qr.createImgTag(cell || 8, 2, 'Código QR para entrar');
   } catch (e) {
     box.innerHTML = '';
   }
+}
+
+// Al entrar a una sala en juego, las balotas ya cantadas se dan por reveladas.
+function catchUpBalls() {
+  const seq = state.room ? state.room.ballSeq : 0;
+  state.revealedSeq = seq;
+  state.lastBallSeq = seq;
+  syncCardsCalled();
 }
 
 function syncCardsCalled() {
   const called = state.room ? state.room.calledNumbers || [] : [];
   // Solo se "ven" como cantados los números ya revelados y anunciados.
   state.cardsCalled = new Set(called.slice(0, state.revealedSeq));
+}
+
+// Quienes juegan. El cantor se nombra aparte, pero también cuenta si lleva cartones
+// ("dirigir y jugar"); si solo dirige, no.
+function playersInGame(room) {
+  return room.players.filter((p) => !(p.isHost && p.directOnly));
 }
 
 function refreshMyRole() {
@@ -602,347 +650,317 @@ function refreshMyRole() {
 }
 
 function render() {
+  if (!state.room) return;
+  if ($('view-lobby').classList.contains('active')) renderLobby();
+  if ($('view-game').classList.contains('active')) renderGame();
+}
+
+function setText(id, text) { $(id).textContent = text; }
+
+// Marca el botón elegido en un selector de cartones (0 = ninguno).
+function paintCount(id, count) {
+  document.querySelectorAll(`#${id} button`).forEach((b) => {
+    const on = Number(b.dataset.count) === count;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+
+function renderLobby() {
   const r = state.room;
-  if (!r) return;
+  $('view-lobby').classList.toggle('is-host', state.isHost);
+  setText('lobbyCode', r.id);
+  const hostPlayer = r.players.find((p) => p.isHost);
+  const roster = playersInGame(r);
+  setText('playerCount', roster.length);
+  setText('lobbyCantorName', hostPlayer ? hostPlayer.name : '—');
 
-  // Lobby
-  if ($('view-lobby').classList.contains('active')) {
-    $('lobbyCode').textContent = r.id;
+  // Código QR para unirse sin escribir nada (solo lo ve el anfitrión)
+  const base = baseUrl();
+  const showQr = !!base && state.isHost;
+  $('qrWrap').classList.toggle('hidden', !showQr);
+  if (showQr) renderQR(`${base}/?room=${r.id}`, 'qrBox');
+  // En red local ofrecemos la IP como alternativa; en la nube no tiene sentido.
+  const alt = isLocalHost() ? ((serverInfo && serverInfo.urls && serverInfo.urls[0]) || '') : '';
+  setText('qrCaption', !showQr ? `Comparte el enlace o dicta el código ${r.id}.`
+    : alt && alt !== base ? `Que escaneen el código. Si no carga: ${alt}`
+      : 'Que escaneen el código con la cámara, o envíales el enlace.');
 
-    // Datos del panel de información (marca)
-    $('lobbyInfoSala').textContent = r.id;
-    const hostPlayer = r.players.find((p) => p.isHost);
-    // El cantor no es un jugador: se muestra aparte.
-    const roster = r.players.filter((p) => !p.isHost);
-    $('lobbyInfoJugadores').textContent = roster.length;
-    $('lobbyInfoDirige').textContent = hostPlayer ? hostPlayer.name : '—';
-    $('lobbyCantorName').textContent = hostPlayer ? hostPlayer.name : '—';
+  // Modo de juego: el cantor lo elige, los demás lo ven
+  const mode = modeOf(r);
+  $('modeSelect').innerHTML = state.isHost
+    ? MODES.map((m) => `<button type="button" class="mode-opt${m === mode ? ' active' : ''}" data-mode="${m.id}" aria-pressed="${m === mode}">${patternSvg(m)}<span>${m.name}</span></button>`).join('')
+    : `<div class="mode-current">${patternSvg(mode)}<span>${mode.name}</span></div>`;
+  setText('modeInfo', mode.desc);
 
-    // Código QR para unirse sin escribir nada (solo lo ve el anfitrión)
-    const base = baseUrl();
-    if (base && state.isHost) {
-      $('qrWrap').classList.remove('hidden');
-      renderQR(`${base}/?room=${r.id}`, 'qrBox', 4);
-      $('qrCodeText').textContent = r.id;
-      // En red local ofrecemos la IP como alternativa; en la nube no tiene sentido.
-      const alt = isLocalHost() ? ((serverInfo && serverInfo.urls && serverInfo.urls[0]) || '') : '';
-      $('qrCaption').textContent = alt && alt !== base
-        ? `Apunta con la cámara y entrarás directo · Si no carga: ${alt}`
-        : 'Apunta con la cámara del celular y entrarás directo a la sala';
-    } else {
-      $('qrWrap').classList.add('hidden');
-    }
-
-    // Modo de juego: el cantor lo elige, los demás lo ven
-    const mode = r.gameMode || 'linea-completa';
-    const currentMode = MODES.find((m) => m.id === mode);
-    $('modeInfo').textContent = currentMode ? `${currentMode.emoji} ${currentMode.name} — ${currentMode.desc}` : '';
-    const sel = $('modeSelect');
-    if (state.isHost) {
-      sel.innerHTML = MODES.map((m) =>
-        `<button type="button" class="mode-opt${m.id === mode ? ' active' : ''}" data-mode="${m.id}">
-           <span class="mode-emoji">${m.emoji}</span>
-           <span class="mode-name">${m.name}</span>
-         </button>`).join('');
-    } else {
-      sel.innerHTML = `<div class="mode-current">${currentMode ? `${currentMode.emoji} ${currentMode.name}` : '—'}</div>`;
-    }
-
-    // Voz de la narración: la elige el cantor; solo suena en su dispositivo.
+  // Voz de la narración: solo le interesa al cantor, porque suena en su dispositivo.
+  $('voiceBox').classList.toggle('hidden', !state.isHost);
+  if (state.isHost) {
     const vId = voiceDir();
-    const cv = voiceMeta(vId);
-    const vsel = $('voiceSelect');
-    if (state.isHost) {
-      vsel.innerHTML = VOICES.map((v) =>
-        `<button type="button" class="voice-opt${v.id === vId ? ' active' : ''}" data-voice="${v.id}">
-           <span class="voice-top"><span class="voice-flag">${v.flag}</span><span class="voice-name">${v.name}</span></span>
-           <span class="voice-desc">${v.desc}</span>
-         </button>`).join('');
-      $('btnVoiceTest').classList.remove('hidden');
-      $('voiceInfo').textContent = `Elegida: ${cv.flag} ${cv.name} · ${cv.desc}`;
-    } else {
-      vsel.innerHTML = `<div class="mode-current">${cv.flag} ${cv.name} — ${cv.desc}</div>`;
-      $('btnVoiceTest').classList.add('hidden');
-      $('voiceInfo').textContent = 'La voz la elige el cantor.';
+    const box = $('voiceSelect');
+    if (!box.children.length) {
+      box.innerHTML = VOICES.map((v) => `<button type="button" class="voice-opt" data-voice="${v.id}"><strong>${v.flag} ${v.name}</strong><small>${v.desc}</small></button>`).join('');
     }
-
-    const list = $('playerList');
-    list.innerHTML = '';
-    if (!roster.length) {
-      const empty = document.createElement('li');
-      empty.className = 'empty-note';
-      empty.textContent = 'Aún no hay jugadores. Comparte el código o el QR.';
-      list.appendChild(empty);
-    }
-    roster.forEach((p) => {
-      const li = document.createElement('li');
-      const av = document.createElement('span');
-      av.className = 'avatar';
-      av.style.background = avatarColor(p.name);
-      av.textContent = (p.name[0] || '?').toUpperCase();
-      li.appendChild(av);
-      const tag = document.createElement('span');
-      tag.className = 'role-tag' + (p.isHost ? ' host' : '');
-      tag.textContent = p.isHost ? 'CANTOR' : (p.spectator ? 'ESPECTADOR' : 'JUGADOR');
-      li.appendChild(document.createTextNode(p.name + ' '));
-      li.appendChild(tag);
-      if (p.online === false) {
-        const off = document.createElement('span');
-        off.className = 'off-tag';
-        off.textContent = 'desconectado';
-        li.appendChild(off);
-      }
-      if (p.cardCount > 0) {
-        const ct = document.createElement('span');
-        ct.className = 'card-tag';
-        ct.textContent = p.cardCount + ' cartón(es)';
-        li.appendChild(ct);
-      } else if (!p.spectator && (!p.isHost || !state.directOnly)) {
-        const nt = document.createElement('span');
-        nt.className = 'no-card-tag';
-        nt.textContent = 'sin cartón';
-        li.appendChild(nt);
-      }
-      // Solo el cantor: quitar de la sala a un jugador (p. ej. quien se fue sin
-      // elegir cartones y está bloqueando el inicio).
-      if (state.isHost && !p.isHost) {
-        const rm = document.createElement('button');
-        rm.type = 'button';
-        rm.className = 'kick-btn';
-        rm.dataset.pid = p.pid || '';
-        rm.dataset.name = p.name;
-        rm.title = 'Quitar de la sala';
-        rm.setAttribute('aria-label', 'Quitar a ' + p.name + ' de la sala');
-        rm.textContent = '✕';
-        li.appendChild(rm);
-      }
-      list.appendChild(li);
+    [...box.children].forEach((b) => {
+      const on = b.dataset.voice === vId;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
     });
-    $('hostControls').classList.toggle('hidden', !state.isHost);
-    $('waitingNote').classList.toggle('hidden', state.isHost);
-
-    // El anfitrión puede jugar o solo dirigir
-    const hostOnly = state.isHost && state.directOnly;
-    $('cardsBox').classList.toggle('hidden', hostOnly);
-    $('hostOnlyNote').classList.toggle('hidden', !hostOnly);
   }
 
-  // Juego
-  if ($('view-game').classList.contains('active')) {
-    $('gameCode').textContent = r.id;
-    const currentMode = MODES.find((m) => m.id === (r.gameMode || 'linea-completa'));
-    const modeLabel = (currentMode || {}).name || '';
-    const goals = MODE_GOALS_CLIENT[r.gameMode || 'linea-completa'] || [];
-    const finalGoal = goals[goals.length - 1];
-    const finished = !!(finalGoal && r.winners && r.winners[finalGoal]);
-    $('gameStatus').textContent = finished
-      ? '🏆 ¡Hay ganador!'
-      : (r.state === 'playing' ? 'Partida en curso' : 'En pausa');
+  renderPlayerList(r, roster);
 
-    // Cartel del modo de juego visible para el jugador
-    if (currentMode) {
-      $('gameModeEmoji').textContent = currentMode.emoji;
-      $('gameModeName').textContent = currentMode.name;
-      $('gameModeDesc').textContent = currentMode.desc;
-    }
-    $('calledCount').textContent = r.calledNumbers.length;
+  // Mis cartones: la confirmación sale del estado de la sala, así no se borra
+  // cuando entra alguien o cambia el modo.
+  const me = r.players.find((p) => p.id === socket.id);
+  const mine = me ? me.cardCount : 0;
+  const hostOnly = state.isHost && state.directOnly;
+  $('cardsBox').classList.toggle('hidden', hostOnly);
+  $('hostOnlyNote').classList.toggle('hidden', !hostOnly);
+  paintCount('cardCount', mine);
+  $('cardsSaved').classList.toggle('pending', !mine);
+  setText('cardsSaved', !mine ? 'Todavía no has elegido.'
+    : state.cardsKept ? 'Se conservan tus cartones para esta ronda.'
+      : `Listo: juegas con ${mine} ${mine === 1 ? 'cartón' : 'cartones'}.`);
 
-    renderWinnerStrip();
+  // Barra de abajo: cuántos están listos y, para el cantor, empezar
+  const waiting = r.players.filter((p) => p.online && !p.directOnly && !p.spectator && !p.cardCount);
+  const ready = roster.filter((p) => p.cardCount > 0).length;
+  $('btnStart').classList.toggle('hidden', !state.isHost);
+  setText('lobbyReady', state.isHost
+    ? (waiting.length ? `Faltan cartones: ${waiting.map((p) => p.name).join(', ')}` : ready ? `${ready} ${ready === 1 ? 'jugador listo' : 'jugadores listos'}` : 'Esperando jugadores')
+    : (mine ? 'Esperando a que el cantor comience…' : 'Elige tus cartones para poder comenzar.'));
+}
 
-    // Panel del cantor
-    const isCaller = state.isHost;
-    $('gameLayout').classList.toggle('is-host', isCaller);
-    $('callerPanel').classList.toggle('hidden', !isCaller);
-    $('infoProgressText').textContent = `${r.calledNumbers.length} / 75`;
-    $('infoProgressFill').style.width = `${(r.calledNumbers.length / 75) * 100}%`;
-    $('infoRemainingCount').textContent = r.remaining;
-
-    // Mini lista de jugadores en el panel de información (el cantor va aparte)
-    const gameCantor = r.players.find((p) => p.isHost);
-    $('infoCantorName').textContent = gameCantor ? gameCantor.name : '—';
-    $('infoPlayers').innerHTML = r.players.filter((p) => !p.isHost).map((p) => {
-      const off = p.online === false ? ' class="off"' : '';
-      const cards = p.cardCount ? `<span class="ip-cards">${p.cardCount} 🎫</span>`
-        : (p.spectator ? '<span class="ip-cards">👀</span>' : '');
-      return `<li${off}><span class="dot" style="background:${avatarColor(p.name)}"></span>${esc(p.name)}${cards}</li>`;
-    }).join('') || '<li class="ip-empty">Sin jugadores</li>';
-
-    $('btnAuto').textContent = finished ? '🏆 ¡Hay ganador!' : (r.autoDraw ? '⏸ Detener sorteo' : '▶️ Sorteo automático');
-    $('btnAuto').classList.toggle('auto-active', !!r.autoDraw && !finished);
-    $('btnDraw').disabled = !!r.autoDraw || finished;
-    $('btnAuto').disabled = finished;
-
-    // Ritmo del sorteo
-    document.querySelectorAll('.speed-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.speed === (r.autoSpeed || 'normal'));
-    });
-
-    // Últimas balotas (solo las ya reveladas)
-    const recent = (r.calledNumbers || []).slice(0, state.revealedSeq).slice(-6);
-    $('recentBalls').innerHTML = recent.length
-      ? recent.map((n) => `<span class="recent-ball ${letterClass(letterFor(n))}">${letterFor(n)}${n}</span>`).join('')
-      : '<span class="recent-empty">Aún no han salido balotas</span>';
-
-    // Anfitrión que solo dirige: oculta sus cartones y muestra el panel de dirección
-    const hostOnly = isCaller && state.directOnly;
-    const isSpectator = !!state.spectator;
-    $('playerPanel').classList.toggle('hidden', hostOnly || isSpectator);
-    $('directingPanel').classList.toggle('hidden', !hostOnly);
-    $('spectatorPanel').classList.toggle('hidden', !isSpectator);
-
-    // Jugador sin cartones (se reincorporó tarde): puede elegirlos aquí mismo.
-    const latePick = !state.directOnly && !isSpectator && state.cards.length === 0;
-    $('latePick').classList.toggle('hidden', !latePick);
-
-    // Estadísticas de la ronda (tiempo y balotas hasta ganar)
-    $('roundStats').textContent = roundStatsLine();
-    $('winStats').textContent = roundStatsLine();
-
-    if (isCaller) {
-      if (!state.spinning) {
-        if (r.currentBall) {
-          $('currentBallBig').innerHTML =
-            `<div class="cb-letter ${letterClass(r.currentBall.letter)}">${r.currentBall.letter}</div>` +
-            `<div class="cb-num">${r.currentBall.num}</div>`;
-        } else {
-          $('currentBallBig').innerHTML = `<div class="cb-letter">–</div>`;
-        }
-      }
-    }
-
-    // Banner del jugador
-    if (!isCaller) {
-      if (!state.spinning) {
-        if (r.currentBall) {
-          $('ballBanner').classList.remove('hidden');
-          $('ballBannerLetter').textContent = r.currentBall.letter;
-          $('ballBannerNum').textContent = r.currentBall.num;
-        } else {
-          $('ballBanner').classList.add('hidden');
-        }
-      }
-    } else {
-      $('ballBanner').classList.add('hidden');
-    }
-
-    renderCards();
+function renderPlayerList(r, roster) {
+  const list = $('playerList');
+  list.innerHTML = roster.map((p) => {
+    const tags = [];
+    if (p.isHost) tags.push('<span class="tag">Cantor</span>');
+    // Desconectado sustituye a los cartones: en el móvil las dos no dejan ver el nombre.
+    if (p.online === false) tags.push('<span class="tag tag-off">Desconectado</span>');
+    else if (p.cardCount > 0) tags.push(`<span class="tag tag-ok">${p.cardCount} ${p.cardCount === 1 ? 'cartón' : 'cartones'}</span>`);
+    else if (p.spectator) tags.push('<span class="tag">Mirando</span>');
+    else tags.push('<span class="tag tag-wait">Sin cartón</span>');
+    // Solo el cantor: quitar a un jugador (p. ej. quien se fue sin elegir cartones
+    // y está bloqueando el inicio).
+    const kick = state.isHost && !p.isHost
+      ? `<button type="button" class="kick-btn" data-pid="${esc(p.pid)}" data-name="${esc(p.name)}" aria-label="Quitar a ${esc(p.name)} de la sala">${icon('close')}</button>` : '';
+    return `<li class="${p.online === false ? 'off' : ''}"><span class="avatar" style="background:${avatarColor(p.name)}">${esc((p.name[0] || '?').toUpperCase())}</span><span class="p-name">${esc(p.name)}</span>${tags.join('')}${kick}</li>`;
+  }).join('');
+  if (!r.players.some((p) => !p.isHost)) {
+    list.insertAdjacentHTML('beforeend', '<li class="empty-note">Aún no ha entrado nadie más. Comparte el código o el enlace.</li>');
   }
 }
 
-function renderWinnerStrip() {
+function renderGame() {
   const r = state.room;
+  const view = $('view-game');
+  const mode = modeOf(r);
+  const goals = MODE_GOALS_CLIENT[mode.id];
+  const finished = !!(r.winners && r.winners[goals[goals.length - 1]]);
+  const called = (r.calledNumbers || []).slice(0, state.revealedSeq); // solo las ya reveladas
+  const isSpectator = !!state.spectator;
+  const boardOnly = isSpectator || state.directOnly; // sin cartones: ve el tablero
+
+  view.classList.toggle('is-host', state.isHost);
+  view.classList.toggle('no-cards-mode', boardOnly || !state.cards.length);
+  setText('gameCode', r.id);
+
+  // Barra fija: balota actual, últimas balotas, modo y tiempo
+  if (!state.spinning) {
+    if (r.currentBall) {
+      if ($('currentBall').textContent !== `${r.currentBall.letter}${r.currentBall.num}` || $('currentBall').classList.contains('spinning')) {
+        paintBall(r.currentBall.letter, r.currentBall.num, false);
+      }
+    } else paintEmptyBall();
+  }
+  $('gameModeIcon').innerHTML = patternSvg(mode);
+  setText('gameModeName', mode.name);
+  setText('calledCount', called.length);
+  setText('roundStats', roundTime());
+  setText('winStats', roundStatsLine());
+  $('infoProgressFill').style.width = `${(called.length / 75) * 100}%`;
+  $('recentBalls').innerHTML = called.length
+    ? called.slice(-5).reverse().map(ballHtml).join('')
+    : '<span class="recent-empty">Aún no han salido balotas</span>';
+
+  renderWinnerStrip();
+
+  // Acciones del cantor
+  $('gameActions').classList.toggle('finished', finished);
+  $('btnAuto').innerHTML = r.autoDraw
+    ? `${icon('pause')} <span class="short">Parar</span><span class="long">Detener sorteo</span>`
+    : `${icon('play')} <span class="short">Auto</span><span class="long">Sorteo automático</span>`;
+  $('btnAuto').disabled = finished;
+  $('btnDraw').disabled = !!r.autoDraw || finished;
+  document.querySelectorAll('.speed-btn').forEach((b) => {
+    const on = b.dataset.speed === (r.autoSpeed || 'normal');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+
+  renderGamePlayers(r);
+
+  $('playerPanel').classList.toggle('hidden', boardOnly);
+  $('boardPanel').classList.toggle('hidden', !boardOnly);
+  // Jugador sin cartones (se reincorporó tarde): puede elegirlos aquí mismo.
+  const latePick = !boardOnly && state.cards.length === 0;
+  $('latePick').classList.toggle('hidden', !latePick);
+  if (boardOnly) renderBoard(called);
+  else renderCards();
+}
+
+// Jugadores durante la partida (columna en el computador, hoja de balotas en el celular).
+function renderGamePlayers(r) {
+  const host = r.players.find((p) => p.isHost);
+  document.querySelectorAll('.cantor-name').forEach((el) => { el.textContent = host ? host.name : '—'; });
+  const html = playersInGame(r).map((p) => {
+    const cards = p.cardCount ? `${p.cardCount} ${p.cardCount === 1 ? 'cartón' : 'cartones'}` : (p.spectator ? 'mirando' : '');
+    return `<li${p.online === false ? ' class="off"' : ''}><span class="dot" style="background:${avatarColor(p.name)}"></span>${esc(p.name)}<span class="ip-cards">${cards}</span></li>`;
+  }).join('') || '<li class="ip-empty">Sin jugadores</li>';
+  document.querySelectorAll('.info-players').forEach((el) => { el.innerHTML = html; });
+}
+
+// Tablero con los 75 números para quien no tiene cartones.
+function renderBoard(called) {
+  setText('boardNote', state.spectator
+    ? 'Estás mirando esta ronda. En la próxima podrás elegir cartones y jugar.'
+    : 'Tú diriges: saca las balotas y todos marcan en su celular.');
+  const box = $('board');
+  if (!box.children.length) {
+    box.innerHTML = SPIN_LETTERS.map((l, c) => `<span class="bh">${l}</span>`
+      + Array.from({ length: 15 }, (_, k) => c * 15 + k + 1).map((n) => `<span data-n="${n}">${n}</span>`).join('')).join('');
+  }
+  const set = new Set(called);
+  const last = called[called.length - 1];
+  box.querySelectorAll('[data-n]').forEach((el) => {
+    const n = Number(el.dataset.n);
+    el.className = set.has(n) ? `on col-${letterFor(n)}${n === last ? ' last' : ''}` : '';
+  });
+}
+
+function renderWinnerStrip() {
   const strip = $('winnerStrip');
-  const w = r.winners || {};
-  const entries = Object.entries(w).filter(([, v]) => v && v.name);
-  if (!entries.length) {
-    strip.classList.add('hidden');
-    strip.innerHTML = '';
-    return;
-  }
-  strip.classList.remove('hidden');
-  let html = '';
-  for (const [goal, v] of entries) {
-    const meta = GOAL_META[goal] || { emoji: '🏆', label: goal };
-    html += `<span class="win-chip ${goal}">${meta.emoji} ${meta.label}: <strong>${esc(v.name)}</strong></span>`;
-  }
-  strip.innerHTML = html;
+  const entries = Object.entries(state.room.winners || {}).filter(([, v]) => v && v.name);
+  strip.classList.toggle('hidden', !entries.length);
+  strip.innerHTML = entries.map(([goal, v]) =>
+    `<span class="win-chip ${goal}">${icon('cup')} ${GOAL_LABEL[goal] || goal}: <strong>${esc(v.name)}</strong></span>`).join('');
+}
+
+const CARD_COLS = ['B', 'I', 'N', 'G', 'O'];
+
+// Las casillas se crean una sola vez por juego de cartones y luego solo se actualizan:
+// si se rehicieran en cada novedad de la sala, se perdería el toque que esté en curso.
+function buildCards(area) {
+  const ids = state.cards.map((c) => c.id).join(',');
+  if (area.dataset.cards === ids) return;
+  area.dataset.cards = ids;
+  area.dataset.n = state.cards.length; // la hoja de estilos reparte la pantalla según cuántos hay
+  const header = CARD_COLS.map((l) => `<span class="${l.toLowerCase()}">${l}</span>`).join('');
+  area.innerHTML = state.cards.map((card, ci) => {
+    const cells = card.cells.map((cell, idx) =>
+      `<button type="button" class="cell" data-card="${ci}" data-cell="${idx}"${cell.free ? ' aria-label="Gratis" tabindex="-1"' : ''}>${cell.free ? '★' : cell.num}</button>`).join('');
+    return `<div class="bingo-card"><div class="bingo-card-header">${header}</div><div class="bingo-grid">${cells}</div></div>`;
+  }).join('');
 }
 
 function renderCards() {
   const area = $('cardsArea');
-  area.innerHTML = '';
   const now = Date.now();
   for (const [k, t] of state.markedFlash) if (now - t > 800) state.markedFlash.delete(k);
   if (!state.cards.length) {
-    if (state.directOnly && !state.isHost) {
-      area.innerHTML =
-        '<p style="opacity:.8;text-align:center;width:100%">Elegiste "solo dirigir": no tienes cartones en esta sala.</p>';
-    } else {
-      area.innerHTML =
-        '<p style="opacity:.8;text-align:center;width:100%">Sin cartones. El cantor te los asignará al comenzar.</p>';
-    }
+    delete area.dataset.cards;
+    area.dataset.n = 0;
+    area.innerHTML = '';
     return;
   }
+  buildCards(area);
   const hl = state.winHighlight;
-  const COLS = ['B', 'I', 'N', 'G', 'O'];
-  state.cards.forEach((card, ci) => {
-    const markedSet = state.marked[ci] || new Set();
-    const el = document.createElement('div');
-    el.className = 'bingo-card';
-    let html = '<div class="bingo-card-header">';
-    html += ['B', 'I', 'N', 'G', 'O']
-      .map((l) => `<span class="b-letter ${l.toLowerCase()}">${l}</span>`)
-      .join('');
-    html += '</div><div class="bingo-grid">';
-    card.cells.forEach((cell, idx) => {
-      const classes = ['cell', 'c-' + COLS[idx % 5]];
-      let txt;
-      let extra = '';
-      if (cell.free) {
-        classes.push('free');
-        txt = 'GRATIS';
-        extra = ' style="font-size:11px"';
-      } else {
-        txt = cell.num;
-        if (!state.cardsCalled.has(cell.num)) classes.push('uncalled');
-      }
-      if (markedSet.has(idx)) {
-        classes.push('marked');
-        const fk = ci + ':' + idx;
-        const t = state.markedFlash.get(fk);
-        if (t && now - t < 700) classes.push('mark-pop');
-      }
-      if (hl && hl.cardIndex === ci && hl.cells.has(idx)) classes.push('win-cell');
-      html += `<div class="${classes.join(' ')}" data-card="${ci}" data-cell="${idx}"${extra}>${txt}</div>`;
-    });
-    html += '</div>';
-    el.innerHTML = html;
-    area.appendChild(el);
+  area.querySelectorAll('.cell').forEach((el) => {
+    const ci = Number(el.dataset.card);
+    const idx = Number(el.dataset.cell);
+    const cell = state.cards[ci].cells[idx];
+    const isMarked = !!(state.marked[ci] && state.marked[ci].has(idx));
+    const classes = ['cell'];
+    if (cell.free) classes.push('free');
+    else if (state.cardsCalled.has(cell.num)) classes.push('called');
+    if (isMarked) {
+      classes.push('marked');
+      const t = state.markedFlash.get(ci + ':' + idx);
+      if (t && now - t < 700) classes.push('mark-pop');
+    }
+    if (hl && hl.cardIndex === ci && hl.cells.has(idx)) classes.push('win-cell');
+    const cls = classes.join(' ');
+    if (el.className !== cls) el.className = cls;
+    if (!cell.free) el.setAttribute('aria-pressed', String(isMarked));
   });
 }
 
 // ---------------------------------------------------------------------------
 // Eventos del servidor
 // ---------------------------------------------------------------------------
-socket.on('connect', () => {
-  // Si hay una sesión guardada, volver a entrar automáticamente.
-  let sess = null;
-  try { sess = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch (e) { /* nada */ }
-  if (sess && sess.roomId && sess.key) {
-    socket.emit('rejoinRoom', { roomId: sess.roomId, key: sess.key }, (resp) => {
-      if (!resp.ok) {
-        const lostRoom = resp.error === 'room-gone';
-        const lostPlayer = resp.error === 'player-gone';
-        clearSession();
-        resetLocal();
-        showView('home');
-        if (lostRoom) {
-          $('homeError').textContent = 'La sala se perdió porque el servidor se reinició. Crea una sala nueva para volver a jugar.';
-        } else if (lostPlayer) {
-          $('homeError').textContent = 'Tu lugar en esa sala ya no existe. Vuelve a entrar con el código.';
-        } else {
-          $('homeError').textContent = resp.error || '';
-        }
-        return;
+// Volver a la sala de la sesión guardada.
+function rejoin(sess) {
+  socket.emit('rejoinRoom', { roomId: sess.roomId, key: sess.key }, (resp) => {
+    if (!resp.ok) {
+      const lostRoom = resp.error === 'room-gone';
+      const lostPlayer = resp.error === 'player-gone';
+      clearSession();
+      resetLocal();
+      showView('home');
+      if (lostRoom) {
+        $('homeError').textContent = 'La sala se perdió porque el servidor se reinició. Crea una sala nueva para volver a jugar.';
+      } else if (lostPlayer) {
+        $('homeError').textContent = 'Tu lugar en esa sala ya no existe. Vuelve a entrar con el código.';
+      } else {
+        $('homeError').textContent = resp.error || '';
       }
-      state.roomId = resp.roomId;
-      state.playerKey = resp.key;
-      state.isHost = !!resp.isHost;
-      state.directOnly = !!resp.directOnly;
-      state.spectator = !!resp.spectator;
-      state.name = resp.name || '';
-      state.spinning = false;
-      if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
-      state.announcedStart = true; // al reingresar no se repite el anuncio de inicio
-      // Al reingresar, todas las balotas ya cantadas se consideran reveladas.
-      state.revealedSeq = state.room ? state.room.ballSeq : 0;
-      syncCardsCalled();
-      saveSession();
-      if (state.room) showView(state.room.state === 'lobby' ? 'lobby' : 'game');
-      toast('✅ Estás de nuevo en tu sala.');
-      render();
+      return;
+    }
+    state.roomId = resp.roomId;
+    state.playerKey = resp.key;
+    state.isHost = !!resp.isHost;
+    state.directOnly = !!resp.directOnly;
+    state.spectator = !!resp.spectator;
+    state.name = resp.name || '';
+    state.spinning = false;
+    if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
+    state.announcedStart = true; // al reingresar no se repite el anuncio de inicio
+    catchUpBalls();
+    saveSession();
+    clearInvite();
+    if (state.room) showView(state.room.state === 'lobby' ? 'lobby' : 'game');
+    toast('✅ Estás de nuevo en tu sala.');
+    render();
+  });
+}
+
+let connectedBefore = false;
+socket.on('connect', () => {
+  // Tras un corte puede haber una versión nueva publicada: se vuelve a consultar.
+  if (connectedBefore) loadServerInfo();
+  connectedBefore = true;
+  const sess = readSession();
+  if (!sess) return;
+  // Se abrió el enlace de OTRA sala: no arrastrar a la anterior. Si esa partida sigue
+  // viva, se ofrece un botón para volver.
+  if (invitedRoom && invitedRoom !== sess.roomId) {
+    socket.emit('checkSession', { roomId: sess.roomId, key: sess.key }, (resp) => {
+      if (!invitedRoom) return; // ya entró a otra sala mientras tanto
+      if (!resp.ok) return clearSession();
+      $('btnResume').textContent = `Volver a mi sala ${sess.roomId}`;
+      $('btnResume').classList.remove('hidden');
     });
+    return;
   }
+  rejoin(sess);
+});
+
+$('btnResume').addEventListener('click', () => {
+  const sess = readSession();
+  if (sess) rejoin(sess);
+  else clearInvite();
 });
 
 socket.on('disconnect', () => {
@@ -992,12 +1010,9 @@ socket.on('roomUpdate', (data) => {
       // Al volver al lobby (p. ej. tras "Reiniciar"), limpiar restos de la ronda anterior.
       const me = (data.players || []).find((p) => p.id === socket.id);
       if (me && me.cardCount === 0) { state.cards = []; state.marked = []; }
-      $('cardsSaved').textContent = '';
       // Si venimos de una partida y conservamos los cartones ("otra ronda"),
       // avisamos de que no hace falta volver a elegirlos.
-      if (prevState === 'playing' && state.cards.length > 0) {
-        $('cardsSaved').textContent = '↺ Se conservan tus cartones para esta ronda.';
-      }
+      if (prevState === 'playing') state.cardsKept = state.cards.length > 0;
       $('lobbyError').textContent = '';
       $('winOverlay').classList.add('hidden');
       $('historyModal').classList.add('hidden');
@@ -1041,6 +1056,8 @@ socket.on('yourCards', (data) => {
 socket.on('ballDrawn', (data) => {
   if (data.ballSeq <= state.lastBallSeq) return;
   state.lastBallSeq = data.ballSeq;
+  // Sigue el juego: el cartel del premio anterior no debe tapar los cartones.
+  $('winOverlay').classList.add('hidden');
   startBallSpin(data.ball, data.ballSeq);
 });
 
@@ -1050,15 +1067,16 @@ socket.on('winHighlight', (data) => {
 });
 
 socket.on('winner', (data) => {
-  const name = data.name;
-  const win = GOAL_WIN[data.goal] || ['¡FELICIDADES!', 'ha ganado 🎉'];
-  $('winTitle').textContent = win[0];
+  const name = data.name; // con empate: "Ana y Luis"
+  const tie = (data.names || []).length > 1;
+  const win = GOAL_WIN[data.goal] || ['¡FELICIDADES!', 'ha ganado', 'han ganado'];
+  $('winTitle').textContent = tie ? `${win[0]} ¡EMPATE!` : win[0];
   $('winName').textContent = `¡${name}!`;
-  $('winText').textContent = win[1];
+  $('winText').textContent = win[tie ? 2 : 1];
   $('winOverlay').classList.remove('hidden');
   fanfare();
   // La voz también suena solo en el dispositivo del cantor.
-  if (state.isHost) speak(`¡Felicitaciones! ¡Ganó ${name}!`);
+  if (state.isHost) speak(`¡Felicitaciones! ¡${tie ? 'Empate! ¡Ganaron' : 'Ganó'} ${name}!`);
   celebrate();
 });
 
@@ -1088,6 +1106,7 @@ $('roleSelect').addEventListener('click', (e) => {
 // Mostrar la sección de "crear sala" solo si alguien quiere ser anfitrión
 $('btnShowCreate').addEventListener('click', () => {
   $('btnShowCreate').classList.add('hidden');
+  $('btnJoin').classList.replace('btn-primary', 'btn-soft'); // el botón principal ahora es "Crear sala"
   $('createSection').classList.remove('hidden');
   $('createSection').scrollIntoView({ behavior: 'smooth', block: 'center' });
 });
@@ -1108,6 +1127,7 @@ $('btnCreate').addEventListener('click', () => {
     state.spectator = false;
     state.name = name;
     saveSession();
+    clearInvite();
     showView('lobby');
     render();
   });
@@ -1118,20 +1138,20 @@ $('btnJoin').addEventListener('click', () => {
   const name = readName();
   localStorage.setItem('bingoName', name);
   if (!code) return ($('homeError').textContent = 'Escribe el código de la sala.');
-  clearSession();
   socket.emit('joinRoom', { roomId: code, name }, (resp) => {
     if (!resp.ok) return ($('homeError').textContent = resp.error);
     $('homeError').textContent = '';
     state.roomId = resp.roomId;
     state.playerKey = resp.key;
-    state.isHost = false;
+    state.isHost = !!resp.isHost; // si el cantor se había caído, el rol es de quien llega
     state.directOnly = false;
     state.spectator = !!resp.spectator;
     state.name = name;
+    catchUpBalls();
     saveSession();
+    clearInvite();
     // Si la partida ya estaba en curso (espectador), ir directo a la vista de juego.
     showView(state.room && state.room.state === 'playing' ? 'game' : 'lobby');
-    if (state.spectator) toast('👀 Entraste como espectador: la partida ya había empezado.');
     render();
   });
 });
@@ -1213,33 +1233,22 @@ $('playerList').addEventListener('click', (e) => {
   });
 });
 
-function updateCardCount() {
-  $('cardCountValue').textContent = myCardCount;
-  $('lateCardCountValue').textContent = myCardCount;
-}
-
-function handleCountClick(e) {
-  const btn = e.target.closest('.count-btn');
-  if (!btn) return;
-  myCardCount = Math.min(4, Math.max(1, myCardCount + Number(btn.dataset.delta)));
-  updateCardCount();
-}
-$('cardCount').addEventListener('click', handleCountClick);
-$('lateCardCount').addEventListener('click', handleCountClick);
-
-$('btnSetCards').addEventListener('click', () => {
-  socket.emit('setCards', { count: myCardCount }, (resp) => {
-    if (!resp.ok) return ($('lobbyError').textContent = resp.error);
-    $('lobbyError').textContent = '';
-    $('cardsSaved').textContent = `✓ Listo: ${myCardCount} cartón(es) guardados.`;
+// Elegir cartones: tocar un número ya los guarda (en la sala o al entrar tarde).
+function chooseCards(count, onError) {
+  socket.emit('setCards', { count }, (resp) => {
+    if (!resp.ok) return onError(resp.error);
+    setText('lobbyError', '');
+    state.cardsKept = false;
+    render();
   });
+}
+$('cardCount').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-count]');
+  if (btn) chooseCards(Number(btn.dataset.count), (error) => setText('lobbyError', error));
 });
-
-$('btnLateSetCards').addEventListener('click', () => {
-  socket.emit('setCards', { count: myCardCount }, (resp) => {
-    if (!resp.ok) return toast(resp.error);
-    toast('✅ ¡Cartones listos! Busca tus números.');
-  });
+$('lateCardCount').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-count]');
+  if (btn) chooseCards(Number(btn.dataset.count), toast);
 });
 
 $('btnStart').addEventListener('click', () => {
@@ -1248,9 +1257,9 @@ $('btnStart').addEventListener('click', () => {
       let msg = resp.error || '';
       if (Array.isArray(resp.missing) && resp.missing.length) {
         if (state.name && resp.missing.includes(state.name)) {
-          msg = 'Te falta elegir tus cartones: escoge cuántos quieres y pulsa «Guardar cartones».';
+          msg = 'Te falta elegir tus cartones: toca cuántos quieres.';
         } else {
-          msg += ' Si alguien ya no está jugando, quítalo con la ✕ junto a su nombre.';
+          msg += ' Si alguien ya no está, quítalo con la ✕ junto a su nombre.';
         }
       }
       $('lobbyError').textContent = msg;
@@ -1306,6 +1315,12 @@ $('speedSelect').addEventListener('click', (e) => {
   });
 });
 
+// En el celular, el ritmo y "nueva ronda" se abren con el botón de ajustes.
+$('btnMore').addEventListener('click', () => {
+  const open = $('gameActions').classList.toggle('more-open');
+  $('btnMore').setAttribute('aria-expanded', String(open));
+});
+
 $('btnReset').addEventListener('click', () => {
   $('confirmModal').classList.remove('hidden');
 });
@@ -1333,6 +1348,10 @@ $('btnClaim').addEventListener('click', () => {
   });
 });
 
+// Un toque repetido sin querer (doble toque) no debe deshacer la marca recién puesta.
+const REPEAT_TAP_MS = 700;
+const lastTap = new Map(); // "cartón:casilla" -> momento del último toque aceptado
+
 $('cardsArea').addEventListener('click', (e) => {
   const cell = e.target.closest('.cell');
   if (!cell || !state.room) return;
@@ -1341,24 +1360,21 @@ $('cardsArea').addEventListener('click', (e) => {
   const c = state.cards[ci]?.cells[idx];
   if (!c || c.free) return;
   if (!state.cardsCalled.has(c.num)) return toast('Ese número todavía no ha salido.');
-  socket.emit('markCell', { cardIndex: ci, cellIndex: idx }, (resp) => {
+  const key = ci + ':' + idx;
+  const now = Date.now();
+  if (now - (lastTap.get(key) || 0) < REPEAT_TAP_MS) return;
+  lastTap.set(key, now);
+  const marked = !(state.marked[ci] && state.marked[ci].has(idx));
+  socket.emit('markCell', { cardIndex: ci, cellIndex: idx, marked }, (resp) => {
     if (!resp.ok) toast(resp.error);
   });
 });
 
 // Historial
 $('btnHistory').addEventListener('click', () => {
-  const r = state.room;
-  const list = $('historyList');
-  list.innerHTML = '';
   // Solo se muestran las balotas ya reveladas (sin arruinar el sorteo en curso).
-  (r?.calledNumbers || []).slice(0, state.revealedSeq).forEach((n) => {
-    const chip = document.createElement('div');
-    chip.className = 'chip';
-    const letter = letterFor(n);
-    chip.innerHTML = `<span class="h-letter ${letterClass(letter)}">${letter}</span><span class="h-num">${n}</span>`;
-    list.appendChild(chip);
-  });
+  const called = ((state.room && state.room.calledNumbers) || []).slice(0, state.revealedSeq);
+  $('historyList').innerHTML = called.map(ballHtml).join('') || '<p class="recent-empty">Aún no han salido balotas</p>';
   $('historyModal').classList.remove('hidden');
 });
 $('btnHistoryClose').addEventListener('click', () => $('historyModal').classList.add('hidden'));
@@ -1378,44 +1394,53 @@ document.addEventListener('pointerdown', () => {
 
 // Inicial
 $('nameInput').value = localStorage.getItem('bingoName') || '';
-updateCardCount();
+// iPhone no permite pantalla completa: el botón no se muestra donde no sirve.
+if (!document.fullscreenEnabled) document.body.classList.add('no-fullscreen');
 
 // Si se abrió desde un enlace o QR con ?room=XXXX, rellenar el código solo.
-const urlParams = new URLSearchParams(location.search);
-const roomParam = (urlParams.get('room') || '').trim().toUpperCase();
-if (roomParam) $('codeInput').value = roomParam;
+if (invitedRoom) {
+  $('codeInput').value = invitedRoom;
+  setText('homeLead', `Te invitaron a la sala ${invitedRoom}. Escribe tu nombre y entra.`);
+}
+$('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnJoin').click(); });
 
-// Obtener las direcciones del servidor para mostrar el QR y la sugerencia.
-fetch('/info')
-  .then((r) => r.json())
-  .then((info) => {
+// Datos del servidor: direcciones para el QR y versión publicada.
+function loadServerInfo() {
+  return fetch('/info').then((r) => r.json()).then((info) => {
     serverInfo = info;
     const base = baseUrl();
-    // El texto del QR de portada depende de si estamos en red local o en internet.
-    const qrNet = $('qrNetText');
-    if (qrNet) {
-      qrNet.textContent = isLocalHost()
-        ? '📶 Accede desde otros dispositivos en la misma red local.'
-        : '🌐 Ábrelo en cualquier dispositivo — funciona por internet.';
-    }
-    const hint = $('serverHint');
     if (base) {
-      if (isLocalHost()) {
-        const alt = (info.urls && info.urls[0] && info.urls[0] !== base) ? ` · o ${info.urls[0]}` : '';
-        hint.textContent = `📱 Otros dispositivos: ${base}${alt}`;
-      } else {
-        hint.textContent = `📱 Comparte este enlace: ${base}`;
-      }
-      hint.classList.remove('hidden');
-    }
-    // QR en la portada para abrir el bingo en otro dispositivo
-    if (base) {
+      const local = isLocalHost();
+      const alt = local && info.urls && info.urls[0] && info.urls[0] !== base ? ` · o ${info.urls[0]}` : '';
+      setText('qrNetText', local ? 'En otro dispositivo de la misma red Wi‑Fi.' : 'En cualquier dispositivo con internet.');
+      setText('serverHint', `${base}${alt}`);
       $('qrHomeWrap').classList.remove('hidden');
-      renderQR(`${base}/`, 'qrHomeBox', 3);
+      renderQR(`${base}/`, 'qrHomeBox');
     }
+    showVersion(info);
     render();
-  })
-  .catch(() => { /* sin información del servidor */ });
+  }).catch(() => { /* sin información del servidor */ });
+}
+
+// Versión visible en la portada y en la sala: número, commit publicado y fecha. Si el
+// servidor ya tiene una más nueva que la abierta en este dispositivo, ofrece recargar.
+function showVersion(info) {
+  if (!info.version) return;
+  const stale = !!info.assets && info.assets !== window.__BINGO_V__;
+  const label = [`Versión ${info.version}`, info.commit, info.date].filter(Boolean).join(' · ');
+  document.querySelectorAll('.app-version').forEach((el) => {
+    el.textContent = stale ? 'Hay una versión nueva. Toca para actualizar.' : label;
+    el.classList.toggle('stale', stale);
+    el.classList.remove('hidden');
+  });
+}
+document.querySelectorAll('.app-version').forEach((el) => el.addEventListener('click', () => {
+  if (el.classList.contains('stale')) location.reload();
+}));
+
+loadServerInfo();
+// En el computador hay sitio para dejar abierto el QR de la portada.
+if (window.innerWidth >= 900) $('qrHomeWrap').open = true;
 
 showView('home');
 
@@ -1432,7 +1457,7 @@ function resetChat() {
   chatOpen = false;
   const panel = $('chatPanel'); if (panel) panel.classList.add('hidden');
   const list = $('chatMessages'); if (list) list.innerHTML = '';
-  const badge = $('chatBadge'); if (badge) { badge.classList.add('hidden'); badge.textContent = ''; }
+  updateChatBadge();
 }
 
 function renderChat() {
@@ -1447,10 +1472,10 @@ function renderChat() {
 }
 
 function updateChatBadge() {
-  const b = $('chatBadge');
-  if (!b) return;
-  b.textContent = chatUnread > 9 ? '9+' : String(chatUnread);
-  b.classList.toggle('hidden', chatUnread === 0);
+  document.querySelectorAll('.chat-badge').forEach((b) => {
+    b.textContent = chatUnread > 9 ? '9+' : String(chatUnread);
+    b.classList.toggle('hidden', chatUnread === 0);
+  });
 }
 
 function setChatOpen(open) {
@@ -1460,7 +1485,8 @@ function setChatOpen(open) {
     chatUnread = 0;
     updateChatBadge();
     renderChat();
-    setTimeout(() => { try { $('chatInput').focus(); } catch (e) { /* nada */ } }, 50);
+    // En pantallas táctiles no se enfoca: el teclado taparía las reacciones.
+    if (window.matchMedia && matchMedia('(hover: hover)').matches) $('chatInput').focus();
   } else {
     try { $('chatInput').blur(); } catch (e) { /* nada */ }
   }
@@ -1489,7 +1515,7 @@ socket.on('chatMessage', (m) => {
   }
 });
 
-$('btnChat').addEventListener('click', () => setChatOpen(!chatOpen));
+document.querySelectorAll('.chat-toggle').forEach((b) => b.addEventListener('click', () => setChatOpen(!chatOpen)));
 $('btnChatClose').addEventListener('click', () => setChatOpen(false));
 $('chatForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1499,6 +1525,17 @@ $('chatForm').addEventListener('submit', (e) => {
   inp.value = '';
   sendChat(t);
 });
+// iPhone: el teclado no encoge la página, así que se sube el chat lo que mida.
+if (window.visualViewport) {
+  const vv = window.visualViewport;
+  const liftChat = () => {
+    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    document.documentElement.style.setProperty('--kb', `${Math.round(kb)}px`);
+    document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+  };
+  vv.addEventListener('resize', liftChat);
+  vv.addEventListener('scroll', liftChat);
+}
 document.querySelectorAll('.react-btn').forEach((b) => b.addEventListener('click', () => sendChat(b.dataset.react)));
 
 // ---------------------------------------------------------------------------
@@ -1509,19 +1546,19 @@ function fmtDur(ms) {
   const m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
-function roundStatsLine() {
+function roundTime() {
   const r = state.room;
   if (!r || !r.roundStartedAt) return '';
-  const ended = r.roundEndedAt || 0;
-  const dur = (ended || Date.now()) - r.roundStartedAt;
-  const balls = (r.calledNumbers || []).length;
-  return ended ? `🏁 ${fmtDur(dur)} · ${balls} balota${balls === 1 ? '' : 's'}` : `⏱ ${fmtDur(dur)}`;
+  return fmtDur((r.roundEndedAt || Date.now()) - r.roundStartedAt);
+}
+function roundStatsLine() {
+  const balls = ((state.room && state.room.calledNumbers) || []).length;
+  return `${roundTime()} · ${balls} balota${balls === 1 ? '' : 's'}`;
 }
 setInterval(() => {
   if (!state.room || !state.room.roundStartedAt || state.room.roundEndedAt) return;
   if (!$('view-game').classList.contains('active')) return;
-  const el = $('roundStats');
-  if (el) el.textContent = roundStatsLine();
+  setText('roundStats', roundTime());
 }, 1000);
 
 // ---------------------------------------------------------------------------
