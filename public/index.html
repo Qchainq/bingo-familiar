@@ -3,8 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <!-- viewport-fit=cover: la app ocupa toda la pantalla y respeta el notch (safe-area) en iPhone.
+       En Android el servidor lo quita (ver "/" en server.js).
        interactive-widget: en Android el teclado encoge la página en vez de taparla. -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <!-- La app ya trae sus colores: con esto el modo oscuro de Android (Samsung Internet, Chrome) no se los cambia. -->
+  <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#1a1140" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />

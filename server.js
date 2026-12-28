@@ -101,6 +101,10 @@ app.get('/', (req, res) => {
       const css = fs.readFileSync(path.join(PUBLIC_DIR, 'style.min.css'), 'utf8');
       raw = raw.replace('<link rel="stylesheet" href="style.min.css?v=__V__" />', () => `<style>${css}</style>`);
     } catch (e) { /* si no hay CSS, queda el <link> */ }
+    // "viewport-fit=cover" es para el notch del iPhone. En Android haría que la página pasara por
+    // debajo de la barra de la hora y la de los botones, y hay navegadores que no avisan cuánto tapan.
+    if (/Android/i.test(req.get('user-agent') || '')) raw = raw.replace(', viewport-fit=cover', '');
+    res.vary('User-Agent');
     const html = raw.replace(/__V__/g, assetVersion());
     // no-cache + ETag: el navegador revalida y recibe 304 si no cambió (recargas rápidas).
     res.setHeader('Cache-Control', 'no-cache');

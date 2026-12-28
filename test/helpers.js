@@ -109,13 +109,20 @@ function fakeAudio(w, { log, seconds }) {
   w.speechSynthesis = { cancel() {}, getVoices: () => [], speak(u) { log.push(u.text); setTimeout(() => u.onend && u.onend(), 20); } };
   w.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
   w.AudioContext = class {
-    constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
+    constructor() { this.born = w.performance.now(); this.state = 'running'; this.destination = {}; (w.audios = w.audios || []).push(this); }
+    get currentTime() { return this.stuckAt ?? (w.performance.now() - this.born) / 1000; }
+    stick() { this.stuckAt = this.currentTime; } // el sistema lo calla: dice "running", pero su reloj no avanza
+    close() { this.state = 'closed'; return Promise.resolve(); }
     createGain() { return wire({ gain: param() }); }
     createOscillator() { return wire({ frequency: param(), start() {}, stop() {} }); }
     decodeAudioData(file) { return Promise.resolve({ name: file.name, duration: seconds(file.name) }); }
     createBufferSource() {
+      const ctx = this;
       const node = wire({
-        start() { log.push(node.buffer.name); node.timer = setTimeout(() => { log.push(`fin ${node.buffer.name}`); node.onended(); }, node.buffer.duration * 1000); },
+        start() {
+          if (ctx.stuckAt !== undefined || ctx.state === 'closed') return; // no se oye
+          log.push(node.buffer.name); node.timer = setTimeout(() => { log.push(`fin ${node.buffer.name}`); node.onended(); }, node.buffer.duration * 1000);
+        },
         stop() { clearTimeout(node.timer); log.push(`corte ${node.buffer.name}`); },
       });
       return node;

@@ -7,6 +7,7 @@
    ========================================================================== */
 
 :root {
+  color-scheme: light dark; /* sus colores sirven con el celular en claro o en oscuro: que no los cambie */
   /* Sala */
   --night: #1a1140;
   --night-2: #271b5a;
@@ -34,12 +35,20 @@
   --shadow: 0 10px 26px rgba(8, 3, 32, .34);
 
   /* Bordes seguros: notch y barra de inicio en iPhone, barra de gestos en Android */
-  --top: env(safe-area-inset-top, 0px);
-  --right: env(safe-area-inset-right, 0px);
-  --bottom: env(safe-area-inset-bottom, 0px);
-  --left: env(safe-area-inset-left, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* --bar-*: solo en los Android que tapan la página y dicen que no (fitSystemBars en app.js) */
+  --top: max(var(--safe-top), var(--bar-top, 0px));
+  --right: max(var(--safe-right), var(--bar-right, 0px));
+  --bottom: max(var(--safe-bottom), var(--bar-bottom, 0px));
+  --left: max(var(--safe-left), var(--bar-left, 0px));
   --kb: 0px; /* alto del teclado en iPhone (lo pone app.js) */
 }
+
+/* Con el celular en oscuro, la app dice que ya lo es (Samsung Internet mira esto antes de recolorear) */
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; } }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
@@ -202,6 +211,8 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
   -webkit-appearance: none; appearance: none;
 }
 .field input:focus { border-color: var(--I); background: #fff; }
+/* El nombre que rellena el navegador: mismos colores que si se escribe */
+.field input:-webkit-autofill { -webkit-text-fill-color: var(--ink); box-shadow: inset 0 0 0 60px #fff; }
 .field input::placeholder { color: #9d95bd; font-weight: 600; }
 #codeInput { text-transform: uppercase; letter-spacing: .32em; text-indent: .32em; text-align: center; font-size: 25px; font-weight: 900; }
 #btnResume { margin-top: 10px; }

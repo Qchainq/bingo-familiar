@@ -271,14 +271,63 @@ function toast(msg, ms = 2600) {
   t._timer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
+// Hay Android donde la página queda debajo de la barra de la hora y la de los botones, y el
+// navegador dice que no tapan nada. Se nota porque mide lo mismo que la pantalla entera; ahí
+// el espacio lo deja la app. Se recuerda por posición: el teclado encoge la página, no la mueve.
+const underBars = { tall: false, wide: false };
+function fitSystemBars() {
+  if (!/Android/i.test(navigator.userAgent)) return;
+  const root = document.documentElement;
+  const css = getComputedStyle(root);
+  const told = ['top', 'right', 'bottom', 'left'].some((side) => parseFloat(css.getPropertyValue(`--safe-${side}`)) > 0);
+  const hidden = !!document.fullscreenElement || (window.matchMedia && matchMedia('(display-mode: fullscreen)').matches); // sin barras
+  const pos = screen.width > screen.height ? 'wide' : 'tall';
+  if (told || hidden) underBars[pos] = false;
+  else if (Math.abs((innerHeight * screen.width) / innerWidth - screen.height) <= 2) underBars[pos] = true;
+  // Acostado, los botones quedan del lado de abajo del celular y la cámara del otro.
+  const buttonsLeft = screen.orientation && screen.orientation.angle === 270;
+  const bars = !underBars[pos] ? {} : pos === 'tall' ? { top: 36, bottom: 48 }
+    : { top: 28, left: buttonsLeft ? 48 : 32, right: buttonsLeft ? 32 : 48 };
+  for (const side of ['top', 'right', 'bottom', 'left']) root.style.setProperty(`--bar-${side}`, `${bars[side] || 0}px`);
+}
+fitSystemBars();
+window.addEventListener('resize', fitSystemBars);
+document.addEventListener('fullscreenchange', fitSystemBars);
+
 // ---------------------------------------------------------------------------
 // Sonido y voz (funcionan sin internet)
 // ---------------------------------------------------------------------------
 let audioCtx;
+let audioClock = null; // la última hora que se le vio al audio, desde cuándo y cuándo se miró
 function ensureAudio() {
+  if (audioStuck()) dropAudio();
   audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state !== 'running') audioCtx.resume().catch(() => { /* hará falta un toque */ });
   return audioCtx;
+}
+
+// Una llamada, un audio de WhatsApp o unos audífonos que se conectan pueden dejar el audio
+// trabado: dice que está sonando, pero su reloj no avanza y ya no se oye nada más.
+function audioStuck() {
+  if (!audioCtx || audioCtx.state !== 'running') { audioClock = null; return false; }
+  const time = audioCtx.currentTime;
+  const now = performance.now();
+  // Si hace rato que no se mira (celular dormido), no se puede saber: se empieza de nuevo.
+  if (!audioClock || audioClock.time !== time || now - audioClock.seen > 2500) {
+    audioClock = { time, since: now, seen: now };
+    return false;
+  }
+  audioClock.seen = now;
+  return now - audioClock.since > 500;
+}
+setInterval(audioStuck, 1000);
+
+function dropAudio() {
+  const old = audioCtx;
+  audioCtx = null;
+  audioClock = null;
+  currentVoiceSource = null;
+  if (old) setTimeout(() => { try { old.close().catch(() => {}); } catch (e) { /* ya estaba cerrado */ } }, 200);
 }
 
 // Qué suena en este dispositivo: 'voz' canta las balotas, 'efectos' deja solo los avisos y
@@ -306,6 +355,10 @@ function setSound(mode) {
   stopCurrentVoice();
   Object.assign(singing, { number: false, next: null, almost: false });
   renderSound();
+  // Se apaga y se prende justo cuando algo dejó de sonar: el audio empieza de cero. Tiene que
+  // ser aquí, con el toque, porque sin toque el iPhone no lo deja arrancar.
+  dropAudio();
+  if (mode !== 'silencio') wakeAudio();
   if (mode === 'efectos') chime();
   if (mode !== 'voz') return;
   // Que se oiga cómo quedó: la balota que está en juego o, en la sala, una cualquiera.
@@ -469,7 +522,7 @@ function unlockVoiceAudio() {
 // de una llamada o de cambiar de app: se reactiva con cualquier toque y al volver.
 function wakeAudio() {
   try {
-    if (!audioCtx || audioCtx.state !== 'running') ensureAudio();
+    ensureAudio();
     unlockVoiceAudio();
   } catch (e) { /* nada */ }
 }
@@ -512,12 +565,13 @@ async function loadVoiceBuffer(src) {
 async function playVoiceViaCtx(src, { onStart, onFail, onEnd, fits }) {
   const turn = ++voiceTurn;
   try {
-    const ctx = ensureAudio();
+    let ctx = ensureAudio();
     // Si no se deja reactivar, no se queda esperando: pasa al respaldo.
     if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((ok, no) => { setTimeout(no, 600); })]);
     const buf = await loadVoiceBuffer(src);
     if (turn !== voiceTurn || (fits && !fits(buf.duration))) return;
     stopCurrentVoice();
+    ctx = ensureAudio(); // pudo cambiar mientras cargaba
     const node = ctx.createBufferSource();
     const gain = ctx.createGain();
     node.buffer = buf;

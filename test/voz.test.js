@@ -209,6 +209,37 @@ test('con la voz prendida, el jugador oye la frase de inicio, el aviso y el nomb
   await h.until('lo nombra', () => log.includes('gano-mateo'));
 });
 
+test('si el celular traba el audio, la voz vuelve al apagarla y prenderla', async () => {
+  const { page, host, room, log } = await listener({ store: { bingoSonido: '{"player":"voz"}' } });
+  await h.draw(host, room, [7]);
+  await h.until('canta', () => log.includes('ball-7'));
+  const { audios } = page.window;
+  audios.at(-1).stick();
+  page.click('#soundModal [data-sound="silencio"]');
+  page.click('#soundModal [data-sound="voz"]');
+  await h.until('repite la balota', () => log.filter((x) => x === 'ball-7').length === 2);
+  await h.draw(host, room, [22]);
+  await h.until('canta la siguiente', () => log.includes('ball-22'));
+  await h.until('cierra los que ya no usa', () => audios.filter((a) => a.state !== 'closed').length === 1);
+});
+
+test('si el celular traba el audio, la voz también vuelve sola', async () => {
+  const { page, host, room, log } = await listener({ store: { bingoSonido: '{"player":"voz"}' } });
+  await h.draw(host, room, [7]);
+  await h.until('canta', () => log.includes('ball-7'));
+  const { audios } = page.window;
+  const healthy = audios.at(-1);
+  await h.sleep(2200);
+  assert.equal(audios.at(-1), healthy, 'si el audio está bien, no se toca');
+  healthy.stick();
+  page.window.eval('ensureAudio(); ensureAudio()');
+  assert.equal(audios.at(-1), healthy, 'el reloj del audio avanza a saltos: un instante quieto no es un fallo');
+  await h.sleep(2200); // se da cuenta solo, sin que nadie toque nada
+  await h.draw(host, room, [22]);
+  await h.until('canta la siguiente', () => log.includes('ball-22'));
+  assert.notEqual(audios.at(-1), healthy);
+});
+
 test('en silencio no suena nada, tampoco los avisos', async () => {
   let notes = 0;
   const { page, next, log } = await singer({ setup: (w) => {

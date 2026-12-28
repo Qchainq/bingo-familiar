@@ -162,3 +162,53 @@ test('"listos" no cuenta a quien se desconectó', async () => {
   ana.socket.disconnect();
   await h.until('queda uno', () => page.text('#lobbyReady') === '1 jugador listo');
 });
+
+// --- Android ---
+const ANDROID = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/29.0 Chrome/136.0.0.0 Mobile Safari/537.36';
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
+test('la página declara sus colores, y solo el iPhone la dibuja debajo de las barras', async () => {
+  const get = async (ua) => { const r = await fetch(h.baseUrl(), { headers: { 'user-agent': ua } }); const html = await r.text(); return { html, view: html.match(/<meta name="viewport".*/)[0], vary: r.headers.get('vary') }; };
+  const [android, iphone] = [await get(ANDROID), await get(IPHONE)];
+  for (const { html, view, vary } of [android, iphone]) {
+    assert.match(html, /<meta name="color-scheme" content="light dark" \/>/, 'sin esto Android le cambia los colores');
+    assert.match(html, /:root\{color-scheme:light dark/);
+    assert.match(view, /width=device-width, initial-scale=1, .*interactive-widget=resizes-content"/);
+    assert.match(vary, /User-Agent/i, 'son dos páginas distintas');
+  }
+  assert.match(iphone.view, /viewport-fit=cover/);
+  assert.doesNotMatch(android.view, /viewport-fit=cover/);
+});
+
+test('si Android tapa la página con sus barras y no lo dice, la app deja el espacio', async () => {
+  const phone = async (ua, size, told = '0px') => track(await h.openPage('/', { setup: (w) => {
+    Object.defineProperty(w.navigator, 'userAgent', { value: ua });
+    setSize(w, size);
+    const real = w.getComputedStyle.bind(w);
+    w.getComputedStyle = (el, ...r) => { const css = real(el, ...r); return el === w.document.documentElement ? { getPropertyValue: (p) => (p === '--safe-top' ? told : p.startsWith('--safe') ? '0px' : css.getPropertyValue(p)) } : css; };
+  } }));
+  const setSize = (w, { inner, screen, angle = 0 }) => {
+    [w.innerWidth, w.innerHeight] = inner;
+    Object.defineProperty(w, 'screen', { configurable: true, value: { width: screen[0], height: screen[1], orientation: { angle } } });
+  };
+  const bars = (p) => ['top', 'right', 'bottom', 'left'].map((s) => p.window.document.documentElement.style.getPropertyValue(`--bar-${s}`) || '0px').join(' ');
+  const turn = (p, size) => { setSize(p.window, size); p.window.dispatchEvent(new p.window.Event('resize')); };
+
+  const whole = { inner: [384, 853], screen: [384, 853] };
+  const under = await phone(ANDROID, whole);
+  assert.equal(bars(under), '36px 0px 48px 0px');
+  turn(under, { inner: [384, 520], screen: [384, 853] });
+  assert.equal(bars(under), '36px 0px 48px 0px', 'al abrir el teclado la página sigue debajo de la barra de arriba');
+  turn(under, { inner: [853, 384], screen: [853, 384], angle: 90 });
+  assert.equal(bars(under), '28px 48px 0px 32px');
+  turn(under, { inner: [853, 384], screen: [853, 384], angle: 270 });
+  assert.equal(bars(under), '28px 32px 0px 48px');
+  turn(under, whole);
+  Object.defineProperty(under.window.document, 'fullscreenElement', { configurable: true, value: under.window.document.body });
+  under.window.document.dispatchEvent(new under.window.Event('fullscreenchange'));
+  assert.equal(bars(under), '0px 0px 0px 0px', 'en pantalla completa no hay barras');
+
+  assert.equal(bars(await phone(ANDROID, { inner: [384, 774], screen: [384, 853] })), '0px 0px 0px 0px', 'si la página no llega debajo, no sobra espacio');
+  assert.equal(bars(await phone(ANDROID, whole, '32px')), '0px 0px 0px 0px', 'si el celular sí avisa, manda lo que diga');
+  assert.equal(bars(await phone(IPHONE, whole)), '0px 0px 0px 0px');
+});

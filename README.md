@@ -27,7 +27,7 @@ Abre **https://bingo-familiar-co.onrender.com** en el PC del cantor y en los cel
 
 ### 🏷️ ¿Qué versión está publicada?
 
-En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.6.0 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
+En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.6.1 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
 
 - **Comprobar un despliegue:** el código del commit debe ser el mismo del último commit en GitHub (`git log -1 --format=%h`). Si no coincide, falta el *Manual Deploy* o todavía no termina.
 - Si un dispositivo tiene abierta una versión anterior, ahí mismo dice **"Hay una versión nueva. Toca para actualizar."**
@@ -142,6 +142,7 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - **Cambiar frases o agregar nombres de la familia:** se editan en `scripts/voces.py` (`NOMBRES`) y se graban con `npm run voces` (necesita internet, [uv](https://docs.astral.sh/uv/) y ffmpeg). Para rehacer una grabación, borra antes su archivo.
 - Se reproducen con **Web Audio API** (el mismo AudioContext del pitido: funciona en iPhone aunque no toques la pantalla) con respaldo `<audio>` y, por último, la voz del sistema (`speechSynthesis`).
 - **De entrada solo suena en el dispositivo del cantor.** En cada dispositivo se escoge *Voz*, *Solo efectos* o *Silencio* (en la sala o con el parlante, durante la partida), y se recuerda. Si están juntos conviene que cante uno solo.
+- Si el celular **traba el audio** (una llamada, un audio de otra app, unos audífonos que se conectan), la app lo nota y lo abre de nuevo; apagar y prender la voz también lo abre desde cero.
 - Durante la partida la app mantiene **la pantalla encendida** en todos los dispositivos: con *Wake Lock* donde hay HTTPS y, por la Wi‑Fi de casa (sin HTTPS, donde el navegador no lo ofrece), con un video diminuto y sin sonido (`public/audio/despierta.mp4`).
 
 ---
@@ -162,6 +163,8 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - ⏳ **Si la sala se pierde** (p. ej. reinicio de Render), la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
 - ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = pausa / automático · `Esc` = cerrar modales/chat.
 - 📱 **PWA**: `manifest.webmanifest` + iconos 192/512 + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
+- 🎨 **Sus colores en cualquier celular**: la página declara que sirve en claro y en oscuro (`color-scheme`), para que el modo oscuro de Android no la recoloree. Si aun así Samsung Internet la oscurece, en sus ajustes, en *Labs*, está la opción de usar el tema oscuro del propio sitio (*Use website dark theme*).
+- 📐 **Barras de Android**: en Android la página no se dibuja debajo de la barra de la hora ni la de los botones; si algún navegador igual la tapa sin avisar, la app deja el espacio (`fitSystemBars`).
 - 📋 Historial de balotas, pantalla completa, copiar código, QR, confeti, fanfarria.
 - ⚡ Rendimiento: gzip/Brotli, caché inmutable con versión (`?v=`), CSS inline, SVG favicon, qrcode en `requestIdleCallback`, ETag 304.
 
@@ -228,7 +231,7 @@ package.json              Versión, dependencias y scripts (start, build, test)
 
 ### Pruebas
 
-`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, otra ronda, cartón ganador, sonido por dispositivo, marcas sin conexión, pantalla encendida, voces y la versión. Tarda alrededor de un minuto. Conviene correrlas antes de cada `git push`.
+`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, otra ronda, cartón ganador, sonido por dispositivo, marcas sin conexión, pantalla encendida, voces, audio trabado, colores y barras de Android, y la versión. Tarda alrededor de un minuto. Conviene correrlas antes de cada `git push`.
 
 ### API de eventos (Socket.IO, resumen)
 
