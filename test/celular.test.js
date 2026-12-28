@@ -105,7 +105,7 @@ test('la barra dice cuánto falta y señala el número que hace ganar', async ()
 
 test('al ganar, cada quien ve su cartel; el marcador y el trofeo siguen en la sala', async () => {
   const { host, page, room, me } = await playingWith(1, 'esquinas');
-  const other = track(await h.joinWithPage(host.roomId, 'Eva')); // entra mirando
+  const other = track(await h.joinWithPage(host.roomId, 'Eva')); // entra con la partida empezada
   for (const round of [1, 2]) {
     await h.draw(host, room, CORNERS.map((i) => numOf(me, 0, i)));
     await h.until('se habilitan', () => page.$$('.cell.called').length === 4);

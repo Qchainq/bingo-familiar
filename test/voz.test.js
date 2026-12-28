@@ -6,7 +6,7 @@ const path = require('node:path');
 const h = require('./helpers.js');
 
 const AUDIO = path.join(__dirname, '../public/audio');
-const code = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+const code = fs.readFileSync(path.join(__dirname, '../public/comun/voz.js'), 'utf8');
 let opened = [];
 before(h.start);
 after(h.stop);
@@ -131,7 +131,7 @@ test('"a alguien le falta uno" se dice, y el premio espera a que termine el núm
 
 test('dice el nombre de quien gana, esté como esté escrito', async () => {
   const { page } = await singer({ guest: 'Tío Fredy' });
-  const { winnerClip, comoSuena } = page.window;
+  const { winnerClip, comoSuena } = page.inside.voz;
   await h.until('llega la lista de nombres', () => winnerClip('Fredy'));
   const list = JSON.parse(fs.readFileSync(path.join(AUDIO, 'nombres.json'), 'utf8'));
   const script = fs.readFileSync(path.join(__dirname, '../scripts/voces.py'), 'utf8');
@@ -160,11 +160,11 @@ test('en empate los nombra a los dos', async () => {
   const { page, room, ana, card, next, log, spoken } = await singer({ mode: 'esquinas' });
   const host = [...room.players.values()].find((p) => p.name === 'Lucía');
   host.cards = [card];
-  await h.until('están los nombres', () => page.window.winnerClip('Ana'));
+  await h.until('están los nombres', () => page.inside.voz.winnerClip('Ana'));
   for (const n of h.numsOf(card, [0, 4, 20, 24])) await next(n);
   host.marked = [new Set([0, 4, 20])];
   for (const i of [0, 4, 20, 24]) await h.mark(ana, i);
-  page.window.eval('socket').emit('markCell', { cardIndex: 0, cellIndex: 24, marked: true });
+  page.inside.socket.emit('markCell', { cardIndex: 0, cellIndex: 24, marked: true });
   await h.until('los nombra', () => log.includes('fin gano-lusia'));
   assert.deepEqual(spoken().slice(-3), ['gana-empate', 'gano-ana', 'gano-lusia']);
 });
@@ -195,7 +195,7 @@ test('al jugador no le canta nadie hasta que prende la voz, y se recuerda', asyn
   assert.equal(page.$('#btnSound').getAttribute('aria-label'), 'Sonido: Voz');
   await h.draw(host, room, [7]);
   await h.until('canta la siguiente', () => log.includes('ball-7'));
-  assert.deepEqual(JSON.parse(page.window.localStorage.getItem('bingoSonido')), { host: 'voz', player: 'voz' });
+  assert.deepEqual(JSON.parse(page.window.localStorage.getItem('bingoSonido')), { host: 'voz', tv: 'efectos', player: 'voz' });
 });
 
 test('con la voz prendida, el jugador oye la frase de inicio, el aviso y el nombre de quien gana', async () => {
@@ -232,7 +232,7 @@ test('si el celular traba el audio, la voz también vuelve sola', async () => {
   await h.sleep(2200);
   assert.equal(audios.at(-1), healthy, 'si el audio está bien, no se toca');
   healthy.stick();
-  page.window.eval('ensureAudio(); ensureAudio()');
+  page.inside.voz.ensureAudio(); page.inside.voz.ensureAudio();
   assert.equal(audios.at(-1), healthy, 'el reloj del audio avanza a saltos: un instante quieto no es un fallo');
   await h.sleep(2200); // se da cuenta solo, sin que nadie toque nada
   await h.draw(host, room, [22]);
@@ -263,7 +263,7 @@ test('lo que no está grabado lo dice una voz masculina latina, como la que cant
     .map(([name, lang]) => ({ name, lang }));
   const { page } = await singer();
   const w = page.window;
-  const pick = (voices) => { w.eval('cachedVoices = []'); w.speechSynthesis.getVoices = () => voices; const r = w.pickVoice(); return [r.voice && r.voice.name, r.sure]; };
+  const pick = (voices) => { w.speechSynthesis.getVoices = () => voices; const r = page.inside.voz.pickVoice(); return [r.voice && r.voice.name, r.sure]; };
   assert.deepEqual(pick(list), ['Juan', true]);
   assert.deepEqual(pick(list.slice(0, 4)), ['Jorge', true], 'antes una de España que una robótica');
   assert.deepEqual(pick(list.slice(0, 3)), ['Eddy (español (México))', true], 'nunca la femenina si hay otra');
@@ -273,6 +273,6 @@ test('lo que no está grabado lo dice una voz masculina latina, como la que cant
   page.click('#btnConfirmLobby');
   await h.until('vuelve a la sala', () => page.view() === 'lobby');
   page.click('[data-voice="dalia"]');
-  await h.until('cambia la voz', () => page.window.eval('voiceDir()') === 'dalia');
+  await h.until('cambia la voz', () => page.inside.voz.voiceDir() === 'dalia');
   assert.deepEqual(pick(list), ['Paulina', true], 'si canta una mujer, el respaldo también');
 });

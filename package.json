@@ -1,6 +1,6 @@
 {
   "name": "bingo-familiar",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "Bingo familiar multidispositivo para jugar en la misma red Wi-Fi",
   "main": "server.js",
   "scripts": {
@@ -8,7 +8,7 @@
     "pretest": "npm run build",
     "test": "node --test test/*.test.js",
     "voces": "uv run --with edge-tts --with numpy scripts/voces.py",
-    "build": "esbuild public/app.js --minify --outfile=public/app.min.js && esbuild public/style.css --minify --outfile=public/style.min.css && esbuild public/vendor/qrcode.js --minify --outfile=public/vendor/qrcode.min.js && node scripts/build-br.js"
+    "build": "esbuild public/app.js --bundle --minify --outfile=public/app.min.js && esbuild public/style.css --minify --outfile=public/style.min.css && esbuild public/tv.js --bundle --minify --target=chrome63 --outfile=public/tv.min.js && esbuild public/tv.css --minify --target=chrome63 --outfile=public/tv.min.css && esbuild public/vendor/qrcode.js --minify --target=chrome63 --outfile=public/vendor/qrcode.min.js && node scripts/build-br.js"
   },
   "dependencies": {
     "compression": "^1.8.2",

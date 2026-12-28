@@ -130,7 +130,7 @@ function fakeAudio(w, { log, seconds }) {
   };
 }
 
-async function openPage(path = '/', { session, name = 'Mateo', sound, store = {}, setup = () => {} } = {}) {
+async function openDom(path, { session, name = 'Mateo', sound, store = {}, setup = () => {} } = {}) {
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => {
@@ -172,11 +172,48 @@ async function openPage(path = '/', { session, name = 'Mateo', sound, store = {}
     type: (sel, value) => { $(sel).value = value; },
     session: () => JSON.parse(window.localStorage.getItem('bingoSession_v1') || 'null'),
   };
+  Object.defineProperty(page, 'inside', { get: () => window.__bingo }); // el estado y la voz, por dentro
   pages.push(page);
-  await until('la página se conecta', () => $('.app-version') && window.document.readyState === 'complete');
+  await until('la página carga', () => window.document.readyState === 'complete');
+  return page;
+}
+
+async function openPage(path = '/', options) {
+  const page = await openDom(path, options);
+  const { $ } = page;
   await until('la página muestra la versión', () => !$('.app-version').classList.contains('hidden'));
   return page;
 }
+
+// La TV: abre /tv, presiona OK en el control y queda mostrando su sala.
+async function openTv(options) {
+  const page = await openDom('/tv', options);
+  page.scene = () => page.$('.scene.on').id;
+  page.ok = () => page.$('#go').dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  page.ok();
+  await until('la TV muestra una sala', () => page.scene() !== 's1');
+  page.room = () => rooms.get(page.text('#code'));
+  return page;
+}
+
+// Una TV sin pantalla, para probar el servidor.
+async function screen(data = {}) {
+  const c = await client();
+  c.socket.on('screenRoom', (d) => { c.moved = d; });
+  Object.assign(c, await c.send('openScreen', { voice: true, ...data }));
+  return c;
+}
+
+// Gana la ronda quien lleva este cartón (modo cuatro esquinas), para probar lo que sigue.
+async function winCorners(host, room, who) {
+  const card = [...room.players.values()].find((p) => p.key === who.key).cards[0];
+  await draw(host, room, numsOf(card, [0, 4, 20, 24]));
+  for (const i of [0, 4, 20, 24]) await mark(who, i);
+  await until('hay ganador', () => host.winners.length > 0);
+}
+
+// Un corte de red: se le cierra la conexión, y su página vuelve sola.
+const kick = (id) => { const s = io.sockets.sockets.get(id); if (s) s.conn.close(); };
 
 async function joinWithPage(roomId, name, options) {
   const page = await openPage('/', { name, ...options });
@@ -195,5 +232,5 @@ async function pausePage(page) {
 
 module.exports = {
   TIMING, AUTO_SPEEDS, rooms, sleep, until, start, stop, client, createRoom, joinRoom,
-  startManual, pausePage, tiedGame, draw, mark, numsOf, openPage, joinWithPage, baseUrl: () => base,
+  startManual, pausePage, tiedGame, draw, mark, numsOf, openDom, openPage, joinWithPage, openTv, screen, winCorners, kick, baseUrl: () => base,
 };

@@ -31,7 +31,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 // las URLs (?v=...) para poder cachearlos y que al cambiar un archivo se tome el nuevo.
 function assetVersion() {
   let v = 0;
-  for (const f of ['index.html', 'style.min.css', 'app.min.js', 'vendor/qrcode.min.js', 'vendor/socket.io.min.js',
+  for (const f of ['index.html', 'style.min.css', 'app.min.js', 'tv.html', 'tv.min.css', 'tv.min.js', 'vendor/qrcode.min.js', 'vendor/socket.io.min.js',
     'favicon.svg', 'favicon-32.png', 'favicon.ico', 'apple-touch-icon.png',
     'manifest.webmanifest', 'icon-192.png', 'icon-512.png']) {
     try { v = Math.max(v, fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs); } catch (e) { /* ignorar */ }
@@ -92,14 +92,15 @@ app.use((req, res, next) => {
   });
 });
 
-// Portada: se sirve con la versión actual incrustada en las URLs de sus recursos.
-// El CSS va incrustado en el HTML para ahorrar la petición que bloquea el pintado.
-app.get('/', (req, res) => {
+// Las dos páginas, la del juego ("/") y la de la TV ("/tv"), se sirven con la versión actual
+// incrustada en las URLs de sus recursos. El CSS va incrustado en el HTML para ahorrar la
+// petición que bloquea el pintado.
+const sendPage = (page, cssFile) => (req, res) => {
   try {
-    let raw = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+    let raw = fs.readFileSync(path.join(PUBLIC_DIR, page), 'utf8');
     try {
-      const css = fs.readFileSync(path.join(PUBLIC_DIR, 'style.min.css'), 'utf8');
-      raw = raw.replace('<link rel="stylesheet" href="style.min.css?v=__V__" />', () => `<style>${css}</style>`);
+      const css = fs.readFileSync(path.join(PUBLIC_DIR, cssFile), 'utf8');
+      raw = raw.replace(`<link rel="stylesheet" href="${cssFile}?v=__V__" />`, () => `<style>${css}</style>`);
     } catch (e) { /* si no hay CSS, queda el <link> */ }
     // "viewport-fit=cover" es para el notch del iPhone. En Android haría que la página pasara por
     // debajo de la barra de la hora y la de los botones, y hay navegadores que no avisan cuánto tapan.
@@ -112,7 +113,10 @@ app.get('/', (req, res) => {
   } catch (e) {
     res.status(500).send('Error al cargar el juego');
   }
-});
+};
+app.get('/', sendPage('index.html', 'style.min.css'));
+const sendTv = sendPage('tv.html', 'tv.min.css');
+app.get('/tv', (req, res) => (req.path.endsWith('/') ? res.redirect('/tv') : sendTv(req, res))); // sin "/" al final, por las rutas relativas
 
 // Sirve la interfaz (public/). Sin ?v= no se cachea (siempre lo último).
 app.use(express.static(PUBLIC_DIR, {
@@ -193,8 +197,8 @@ function cardSignature(card) {
 }
 
 // Reparte cartones al azar a un jugador, sin repetir ninguno dentro de la sala (la
-// probabilidad es ínfima, pero se garantiza).
-function dealCards(room, player, count) {
+// probabilidad es ínfima, pero se garantiza). `fits(cartón)`: si dice que no, se cambia por otro.
+function dealCards(room, player, count, fits = () => true) {
   const used = new Set();
   for (const other of room.players.values()) {
     if (other === player) continue;
@@ -204,7 +208,7 @@ function dealCards(room, player, count) {
   for (let i = 0; i < count; i++) {
     let card = generateCard();
     let tries = 0;
-    while (used.has(cardSignature(card)) && tries++ < 50) card = generateCard();
+    while ((used.has(cardSignature(card)) || !fits(card)) && tries++ < 400) card = generateCard();
     used.add(cardSignature(card));
     cards.push(card);
   }
@@ -212,6 +216,42 @@ function dealCards(room, player, count) {
   player.marked = cards.map(() => new Set());
   player.spectator = false;
   player.keptCards = false;
+}
+
+// ¿Todavía se puede ganar algo en esta ronda?
+const roundIsOn = (room) => room.state === 'playing' && !gameFinished(room) && room.remainingBalls.length > 0;
+
+// Cartones para quien entra con la partida empezada. Lo que ya salió le llega marcado, y nunca
+// un cartón con el premio ya completo: igual que a los demás, le tiene que faltar al menos una
+// balota. Devuelve false si ya no hay cómo (la ronda está por terminar): entra mirando.
+function dealLate(room, player, count) {
+  const open = MODE_GOALS[room.gameMode].filter((g) => !room.winners[g] || room.winners[g].ballSeq === room.ballSeq);
+  const called = new Set(room.calledNumbers);
+  const marks = (card) => new Set(card.cells.flatMap((c, i) => (called.has(c.num) ? [i] : [])));
+  const fits = (card) => { const done = evaluateCard(card, marks(card)); return !open.some((g) => done[g]); };
+  dealCards(room, player, count, fits);
+  if (player.cards.every(fits)) {
+    player.marked = player.cards.map(marks);
+    return true;
+  }
+  Object.assign(player, { cards: [], marked: [], spectator: true });
+  return false;
+}
+
+// Entró tarde y ya le falta uno: también se avisa.
+function announceLate(room, player) {
+  player.cards.forEach((card, i) => announceAlmost(room, player, card, player.marked[i]));
+}
+
+// Quien sale y vuelve a entrar en la misma ronda recibe los cartones que tenía. Si no, saliendo
+// y entrando se podrían cambiar hasta que tocara uno bueno.
+function rememberLeft(room, player) {
+  if (room.state === 'playing' && player.cards.length) room.left.push(player);
+}
+const sameName = (a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }) === 0;
+function takeLeft(room, device, name) {
+  const i = room.left.findIndex((p) => (device && p.device === device) || sameName(p.name, name));
+  return i < 0 ? null : room.left.splice(i, 1)[0];
 }
 
 // Misma cantidad para todos: en la sala de espera, da cartones a quien no tenga justo
@@ -254,9 +294,68 @@ const rooms = new Map();
 //   state: 'lobby' | 'playing',
 //   calledNumbers: [], remainingBalls: [], currentBall: null, ballSeq: 0,
 //   winners: { objetivo: { ballSeq, players: [{ pid, name, nums, cells }] } }, autoDraw, autoTimer,
-//   autoHeld (se detuvo porque no quedó nadie conectado), hostTimer, cleanupTimer
+//   autoHeld (se detuvo porque no quedó nadie conectado), hostTimer, cleanupTimer,
+//   screens: Map(clave -> { id, online, voice }) (las TV: muestran la sala, pero no juegan),
+//   left: [player] (quienes se fueron en esta ronda, por si vuelven)
 // }
-// player = { key, id (socket actual o null), name, hostPlays, online, cards, marked }
+// player = { key, id (socket actual o null), name, device, online, cards, marked }
+
+// Sala nueva. La que abre una TV nace sin nadie: la dirige el primero que entre.
+function newRoom(prefs) {
+  const room = {
+    id: makeRoomId(),
+    hostKey: null,
+    ownerKey: null, // creador de la sala: recupera el rol de cantor si vuelve
+    players: new Map(),
+    screens: new Map(),
+    autoTimer: null,
+    hostTimer: null,
+    cleanupTimer: null,
+  };
+  resetRoom(room, prefs);
+  rooms.set(room.id, room);
+  return room;
+}
+
+// Deja la sala como recién abierta, sin nadie y con lo que se elige por defecto.
+function resetRoom(room, prefs) {
+  stopAutoDraw(room);
+  clearTimeout(room.hostTimer);
+  room.players.clear();
+  Object.assign(room, {
+    hostKey: null, ownerKey: null, hostTimer: null, gameMode: 'linea-completa', autoSpeed: 'normal', restarting: false, chat: [],
+  });
+  usePrefs(room, prefs);
+  clearRound(room);
+}
+
+// Lo que prefiere quien la dirige, recordado en su celular de la última vez.
+function usePrefs(room, prefs) {
+  room.voice = VOICE_IDS.includes(prefs?.voice) ? prefs.voice : VOICE_IDS[0];
+  room.cardsPerPlayer = [1, 2, 3, 4].includes(prefs?.cards) ? prefs.cards : 0;
+}
+
+// Sin ronda: a la sala de espera.
+function clearRound(room) {
+  stopAutoDraw(room);
+  Object.assign(room, {
+    state: 'lobby', calledNumbers: [], remainingBalls: [], currentBall: null, ballSeq: 0, winners: {},
+    lastDrawAt: 0, roundStartedAt: 0, roundEndedAt: 0, left: [],
+  });
+}
+
+function closeRoom(room) {
+  stopAutoDraw(room);
+  cancelCleanup(room);
+  clearTimeout(room.hostTimer);
+  rooms.delete(room.id);
+}
+
+function newPlayer(socket, name, extra) {
+  return { key: makeKey(), pid: makeKey(), id: socket.id, name, directOnly: false, spectator: false, online: true, cards: [], marked: [], ...extra };
+}
+
+const screensOn = (room) => [...room.screens.values()].filter((s) => s.online);
 
 // "Ana", "Ana y Luis", "Ana, Luis y Marta"
 function joinNames(names) {
@@ -277,6 +376,8 @@ function prizeSummary(prize) {
 }
 
 function roomState(room) {
+  const goal = currentGoal(room);
+  const screens = screensOn(room);
   return {
     id: room.id,
     state: room.state,
@@ -292,6 +393,9 @@ function roomState(room) {
     gameMode: room.gameMode || 'linea-completa',
     voice: room.voice || VOICE_IDS[0],
     cardsPerPlayer: room.cardsPerPlayer, // 0 = cada quien elige
+    screens: screens.length, // las TV que muestran esta sala
+    tvVoice: screens.some((s) => s.voice), // alguna canta: el celular del cantor se calla
+    near: [...room.players.values()].filter((p) => goal && p.almost?.has(goal)).map((p) => p.pid), // a quiénes les falta 1
     winners: Object.fromEntries(
       Object.entries(room.winners || {}).map(([goal, prize]) => [goal, prizeSummary(prize)])
     ),
@@ -341,17 +445,21 @@ function scheduleCleanup(room) {
   if (room.cleanupTimer) return;
   room.cleanupTimer = setTimeout(() => {
     room.cleanupTimer = null;
-    const anyone = [...room.players.values()].some((p) => p.online);
-    if (!anyone) {
-      stopAutoDraw(room);
-      clearTimeout(room.hostTimer);
-      rooms.delete(room.id);
-    }
+    if ([...room.players.values()].some((p) => p.online)) return;
+    if (!screensOn(room).length) closeRoom(room);
+    else if (room.players.size) backToEmpty(room);
   }, TIMING.cleanup);
 }
 
+// Se fueron todos, pero la TV sigue prendida: queda esperando a los próximos con el mismo código.
+function backToEmpty(room) {
+  cancelCleanup(room);
+  resetRoom(room);
+  emitRoom(room);
+}
+
 // Si ya no queda nadie conectado: se detiene el sorteo (nadie lo vería) y se
-// programa el borrado de la sala. Se llama siempre que alguien se va o se cae.
+// programa el borrado de la sala. Se llama siempre que alguien se va o se cae, también una TV.
 function handleIfEmpty(room) {
   if ([...room.players.values()].some((p) => p.online)) return;
   const held = room.autoDraw || room.autoHeld;
@@ -438,10 +546,13 @@ const GOAL_SETS = {
   x: [union(LINES[10], LINES[11])],
 };
 
+// Premio que se está jugando ahora: el primero del modo que nadie ha ganado.
+const currentGoal = (room) => (MODE_GOALS[room.gameMode] || []).find((g) => !room.winners[g]);
+
 // "¡A Ana le falta 1!": se avisa a la sala una sola vez por jugador y premio, y solo si
 // el número que espera todavía no ha salido.
 function announceAlmost(room, player, card, markedSet) {
-  const goal = (MODE_GOALS[room.gameMode] || []).find((g) => !room.winners[g]);
+  const goal = currentGoal(room);
   if (!goal || player.almost?.has(goal)) return;
   const near = GOAL_SETS[goal].some((cells) => {
     const missing = cells.filter((i) => !card.cells[i].free && !markedSet.has(i));
@@ -575,15 +686,9 @@ function startProblem(room) {
 
 // Empieza una ronda: balotas nuevas, marcas en limpio y a sacarlas solas.
 function beginRound(room) {
-  stopAutoDraw(room);
-  room.calledNumbers = [];
+  clearRound(room);
   room.remainingBalls = makeBalls();
-  room.currentBall = null;
-  room.ballSeq = 0;
-  room.winners = {};
-  room.lastDrawAt = 0;
   room.roundStartedAt = Date.now();
-  room.roundEndedAt = 0;
   room.state = 'playing';
   for (const p of room.players.values()) {
     p.marked = p.cards.map(() => new Set());
@@ -596,6 +701,18 @@ function beginRound(room) {
   sendAllCards(room);
 }
 
+// Pasa una TV conectada de una sala a otra. Ella se entera y lo recuerda.
+function moveScreen(key, screen, from, to) {
+  from.screens.delete(key);
+  const s = io.sockets.sockets.get(screen.id);
+  if (!s) return;
+  to.screens.set(key, screen);
+  s.leave(from.id);
+  s.join(to.id);
+  s.data.screen = { roomId: to.id, key };
+  s.emit('screenRoom', { roomId: to.id, key });
+}
+
 // ---------------------------------------------------------------------------
 // Conexiones
 // ---------------------------------------------------------------------------
@@ -605,7 +722,13 @@ io.on('connection', (socket) => {
     const player = room?.players.get(socket.data.playerKey);
     return room && player ? { room, player } : null;
   };
-  const isHostOf = (room) => socket.data.playerKey === room.hostKey;
+  const isHostOf = (room) => !!room.hostKey && socket.data.playerKey === room.hostKey;
+  const enter = (room, player) => {
+    room.players.set(player.key, player);
+    socket.data.roomId = room.id;
+    socket.data.playerKey = player.key;
+    socket.join(room.id);
+  };
 
   socket.on('createRoom', (data, cb) => {
     try {
@@ -613,53 +736,15 @@ io.on('connection', (socket) => {
         return cb?.({ ok: false, error: 'Ya estás en una sala. Sal de ella primero.' });
       }
       const name = String(data?.name || 'Anfitrión').trim().slice(0, 20) || 'Anfitrión';
-      const play = data?.play !== false; // por defecto: dirige y juega
-      const roomId = makeRoomId();
-      const key = makeKey();
-      const player = {
-        key,
-        pid: makeKey(),
-        id: socket.id,
-        name,
-        directOnly: play === false,
-        spectator: false,
-        online: true,
-        cards: [],
-        marked: [],
-      };
-      const room = {
-        id: roomId,
-        hostKey: key,
-        ownerKey: key, // creador de la sala: recupera el rol de cantor si vuelve
-        players: new Map([[key, player]]),
-        state: 'lobby',
-        calledNumbers: [],
-        remainingBalls: [],
-        currentBall: null,
-        ballSeq: 0,
-        winners: {},
-        gameMode: 'linea-completa',
-        voice: VOICE_IDS.includes(data?.voice) ? data.voice : VOICE_IDS[0],
-        cardsPerPlayer: [1, 2, 3, 4].includes(data?.cards) ? data.cards : 0,
-        autoDraw: false,
-        autoSpeed: 'normal',
-        autoTimer: null,
-        autoHeld: false,
-        hostTimer: null,
-        restarting: false,
-        cleanupTimer: null,
-        lastDrawAt: 0,
-        roundStartedAt: 0,
-        roundEndedAt: 0,
-        chat: [],
-      };
-      rooms.set(roomId, room);
-      socket.data.roomId = roomId;
-      socket.data.playerKey = key;
-      socket.join(roomId);
+      // Por defecto dirige y juega; con play: false solo dirige.
+      const player = newPlayer(socket, name, { directOnly: data?.play === false, device: String(data?.device || '') });
+      const room = newRoom(data);
+      room.hostKey = player.key;
+      room.ownerKey = player.key;
+      enter(room, player);
       dealShared(room);
       emitRoom(room);
-      cb?.({ ok: true, roomId, key });
+      cb?.({ ok: true, roomId: room.id, key: player.key });
     } catch (e) {
       cb?.({ ok: false, error: 'No se pudo crear la sala' });
     }
@@ -674,32 +759,32 @@ io.on('connection', (socket) => {
       const name = String(data?.name || '').trim().slice(0, 20) || 'Jugador';
       const room = rooms.get(roomId);
       if (!room) return cb?.({ ok: false, error: 'No existe esa sala. Revisa el código.' });
-      // Si la partida ya empezó se entra como ESPECTADOR: mira la partida pero no juega.
-      const spectator = room.state !== 'lobby';
-
-      const key = makeKey();
-      const player = {
-        key,
-        pid: makeKey(),
-        id: socket.id,
-        name,
-        directOnly: false,
-        spectator,
-        online: true,
-        cards: [],
-        marked: [],
-      };
-      room.players.set(key, player);
-      socket.data.roomId = roomId;
-      socket.data.playerKey = key;
-      socket.join(roomId);
+      const device = String(data?.device || '').slice(0, 40);
+      const back = takeLeft(room, device, name);
+      const player = newPlayer(socket, name, { ...back, key: makeKey(), id: socket.id, name, device, online: true });
+      const late = roundIsOn(room);
+      // Con la partida empezada también se juega: recibe sus cartones ya mismo (en modo Libre, los
+      // elige). Si ya hay ganador, entra como ESPECTADOR: mira y juega en la próxima ronda.
+      if (room.state !== 'lobby' && !late && !player.cards.length) player.spectator = true;
+      else if (late && room.cardsPerPlayer && !player.cards.length) dealLate(room, player, room.cardsPerPlayer);
+      if (!room.ownerKey) { // la sala la abrió una TV: el primero que entra la dirige
+        room.ownerKey = player.key;
+        usePrefs(room, data);
+      }
+      enter(room, player);
       cancelCleanup(room);
       // Si la sala se quedó sin cantor, el recién llegado toma el rol (salvo si es espectador).
-      if (!spectator && hostIsGone(room)) room.hostKey = key;
+      if (!player.spectator && hostIsGone(room)) room.hostKey = player.key;
+      if (!player.spectator) resumeAutoDraw(room);
       socket.emit('chatLog', room.chat || []);
       dealShared(room);
       emitRoom(room);
-      cb?.({ ok: true, roomId, key, spectator, isHost: key === room.hostKey });
+      if (room.state !== 'lobby') sendYourCards(socket, room, player);
+      if (late) announceLate(room, player);
+      cb?.({
+        ok: true, roomId, key: player.key, spectator: player.spectator, isHost: player.key === room.hostKey,
+        late: late && !player.spectator, back: !!back,
+      });
     } catch (e) {
       cb?.({ ok: false, error: 'No se pudo unir a la sala' });
     }
@@ -758,6 +843,7 @@ io.on('connection', (socket) => {
     const room = rooms.get(socket.data.roomId);
     const key = socket.data.playerKey;
     if (!room || !key) return cb?.({ ok: true });
+    if (room.players.has(key)) rememberLeft(room, room.players.get(key));
     room.players.delete(key);
     // Desuscripción real: el socket ya no debe recibir eventos de esta sala.
     socket.leave(room.id);
@@ -765,9 +851,8 @@ io.on('connection', (socket) => {
     socket.data.playerKey = null;
 
     if (room.players.size === 0) {
-      stopAutoDraw(room);
-      cancelCleanup(room);
-      rooms.delete(room.id);
+      if (screensOn(room).length) backToEmpty(room);
+      else closeRoom(room);
       return cb?.({ ok: true });
     }
     // Si se fue el cantor, cede el rol a un jugador conectado.
@@ -795,6 +880,7 @@ io.on('connection', (socket) => {
     if (!target) return cb?.({ ok: false, error: 'Ese jugador ya no está en la sala.' });
     if (target.key === room.hostKey) return cb?.({ ok: false, error: 'No puedes quitarte a ti mismo.' });
 
+    rememberLeft(room, target);
     room.players.delete(target.key);
     if (target.key === room.ownerKey) room.ownerKey = room.hostKey;
     // Avisar a su dispositivo (si sigue conectado) para que salga de la sala.
@@ -826,10 +912,15 @@ io.on('connection', (socket) => {
     }
 
     // Si el cantor fijó la cantidad, manda esa; aquí solo se cambian por otros al azar.
-    dealCards(room, player, room.cardsPerPlayer || Math.min(4, Math.max(1, Math.floor(Number(data?.count)) || 1)));
+    const count = room.cardsPerPlayer || Math.min(4, Math.max(1, Math.floor(Number(data?.count)) || 1));
+    const late = roundIsOn(room);
+    if (late) dealLate(room, player, count);
+    else dealCards(room, player, count);
     emitRoom(room);
     sendYourCards(socket, room, player);
-    cb?.({ ok: true });
+    if (late) announceLate(room, player);
+    if (player.spectator) return cb?.({ ok: false, error: 'Esta ronda ya se está acabando. En la próxima juegas.' });
+    cb?.({ ok: true, late });
   });
 
   // Cuántos cartones lleva cada persona: 1 a 4 (iguales para todos) o 0 (cada quien elige).
@@ -896,7 +987,7 @@ io.on('connection', (socket) => {
     const now = Date.now();
     if (!REACTIONS.includes(data?.emoji) || now - (player.lastReactAt || 0) < 300) return cb?.({ ok: false });
     player.lastReactAt = now;
-    io.to(room.id).emit('reaction', { name: player.name, emoji: data.emoji });
+    io.to(room.id).emit('reaction', { pid: player.pid, name: player.name, emoji: data.emoji });
     cb?.({ ok: true });
   });
 
@@ -1023,16 +1114,7 @@ io.on('connection', (socket) => {
     // start: la ronda empieza de una vez, sin quedarse en la sala de espera.
     const keepCards = data?.keepCards === true;
     const start = data?.start === true;
-    stopAutoDraw(room);
-    room.state = 'lobby';
-    room.calledNumbers = [];
-    room.remainingBalls = [];
-    room.currentBall = null;
-    room.ballSeq = 0;
-    room.winners = {};
-    room.lastDrawAt = 0;
-    room.roundStartedAt = 0;
-    room.roundEndedAt = 0;
+    clearRound(room);
     for (const p of room.players.values()) {
       p.keptCards = keepCards && p.cards.length > 0;
       if (keepCards) {
@@ -1058,7 +1140,83 @@ io.on('connection', (socket) => {
     cb?.({ ok: true, kept: keepCards, started: start && !problem, error: problem?.error });
   });
 
+  // --- La TV ---
+  // Muestra la sala en grande y canta, pero no juega ni dirige: no va en la lista de jugadores.
+  // Abre su propia sala (o vuelve a la que tenía) y la dirige el primero que entre.
+  const showOnScreen = (room, key, voice) => {
+    socket.data.screen = { roomId: room.id, key };
+    room.screens.set(key, { id: socket.id, online: true, voice });
+    socket.join(room.id);
+  };
+  socket.on('openScreen', (data, cb) => {
+    try {
+      const mine = socket.data.screen;
+      if (mine && rooms.has(mine.roomId)) return cb?.({ ok: true, ...mine });
+      const old = rooms.get(String(data?.roomId || ''));
+      const known = !!old?.screens.has(String(data?.key || ''));
+      const room = known ? old : newRoom();
+      const key = known ? String(data.key) : makeKey();
+      showOnScreen(room, key, data?.voice === true);
+      emitRoom(room);
+      cb?.({ ok: true, roomId: room.id, key });
+    } catch (e) {
+      cb?.({ ok: false, error: 'No se pudo abrir la sala' });
+    }
+  });
+
+  // La TV se quedó sin sonido, o le volvió: así se sabe si canta ella o el celular del cantor.
+  socket.on('screenVoice', (data) => {
+    const room = rooms.get(socket.data.screen?.roomId);
+    const screen = room?.screens.get(socket.data.screen.key);
+    if (!screen) return;
+    screen.voice = data?.voice === true;
+    emitRoom(room);
+  });
+
+  // Quien ya tiene una sala en su celular la pasa a la TV con el código que ella muestra.
+  socket.on('attachScreen', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede conectar la TV.' });
+    const from = rooms.get(String(data?.code || '').trim().toUpperCase());
+    if (from === room) {
+      return cb?.({ ok: false, error: screensOn(room).length ? 'Esa TV ya muestra esta sala.' : 'Ese es el código de tu sala. Escribe el que sale en la TV.' });
+    }
+    if (!from || !screensOn(from).length) return cb?.({ ok: false, error: 'No encontramos esa TV. Revisa el código que muestra.' });
+    if (from.players.size) return cb?.({ ok: false, error: 'En la sala de esa TV ya hay gente. Que salgan de ella y vuelve a intentarlo.' });
+    for (const [key, screen] of from.screens) moveScreen(key, screen, from, room);
+    closeRoom(from);
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
+  // Quitar la TV de la sala: vuelve a quedar con una propia, esperando a quien entre.
+  socket.on('detachScreens', (data, cb) => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede quitar la TV.' });
+    for (const [key, screen] of room.screens) {
+      if (!screen.online) continue;
+      const own = newRoom();
+      moveScreen(key, screen, room, own);
+      emitRoom(own);
+    }
+    room.screens.clear();
+    emitRoom(room);
+    cb?.({ ok: true });
+  });
+
   socket.on('disconnect', () => {
+    if (socket.data.screen) {
+      const { roomId, key } = socket.data.screen;
+      const shown = rooms.get(roomId);
+      const screen = shown?.screens.get(key);
+      if (!screen || screen.id !== socket.id) return; // ya volvió desde otra conexión
+      screen.online = false;
+      handleIfEmpty(shown);
+      emitRoom(shown);
+      return;
+    }
     const room = rooms.get(socket.data.roomId);
     const key = socket.data.playerKey;
     if (!room || !key) return;

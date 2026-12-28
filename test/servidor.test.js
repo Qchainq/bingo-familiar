@@ -209,9 +209,11 @@ test('el cantor que solo dirige no recibe cartones', async () => {
 test('nueva ronda con cantidad fijada: el espectador entra igual que todos', async () => {
   const host = await h.createRoom('Ana', { cards: 2 });
   await h.joinRoom(host.roomId, 'Luis');
+  await host.send('setGameMode', { mode: 'esquinas' });
   await h.startManual(host);
+  await h.winCorners(host, h.rooms.get(host.roomId), host);
   const eva = await h.joinRoom(host.roomId, 'Eva');
-  assert.equal(eva.spectator, true);
+  assert.equal(eva.spectator, true, 'la ronda ya se ganó: entra mirando');
   assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 0 });
   const before = cardsOf(host.roomId);
 
@@ -342,8 +344,11 @@ test('otra ronda en modo Libre: cada quien conserva su cantidad y quien miraba e
   const luis = await h.joinRoom(host.roomId, 'Luis');
   await host.send('setCards', { count: 1 });
   await luis.send('setCards', { count: 3 });
+  await host.send('setGameMode', { mode: 'esquinas' });
   await h.startManual(host);
+  await h.winCorners(host, h.rooms.get(host.roomId), host);
   const eva = await h.joinRoom(host.roomId, 'Eva');
+  assert.equal(eva.spectator, true);
   const before = cardsOf(host.roomId);
   assert.equal((await host.send('resetGame', { keepCards: false, start: true })).started, true);
   assert.deepEqual(amounts(host.roomId), { Ana: 1, Luis: 3, Eva: 0 });

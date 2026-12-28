@@ -1,6 +1,6 @@
 # 🎱 Bingo Familiar
 
-Bingo multijugador para jugar en familia: **cada quien desde su celular, tablet o computador**, con narración por voz, 7 modos de juego, chat y estadísticas.
+Bingo multijugador para jugar en familia: **cada quien desde su celular, tablet o computador**, con narración por voz, 7 modos de juego, chat y estadísticas. Y, si están juntos, **el tablero en grande en la TV**.
 
 La interfaz está pensada primero para jugar **desde el móvil (Android e iPhone)**: la balota actual siempre a la vista, los cartones en grande, cuánto te falta para ganar y los botones al alcance del pulgar. También funciona en tablet y computador.
 
@@ -27,7 +27,7 @@ Abre **https://bingo-familiar-co.onrender.com** en el PC del cantor y en los cel
 
 ### 🏷️ ¿Qué versión está publicada?
 
-En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.6.1 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
+En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.7.0 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
 
 - **Comprobar un despliegue:** el código del commit debe ser el mismo del último commit en GitHub (`git log -1 --format=%h`). Si no coincide, falta el *Manual Deploy* o todavía no termina.
 - Si un dispositivo tiene abierta una versión anterior, ahí mismo dice **"Hay una versión nueva. Toca para actualizar."**
@@ -57,7 +57,7 @@ npm test         # compila y corre las pruebas automáticas
 
 - Requiere **Node.js** (probado con v20+).
 - `PORT` es opcional (por defecto 3000); en la nube la plataforma lo inyecta.
-- `npm run build` = esbuild → `app.min.js`, `style.min.css`, `vendor/qrcode.min.js` + `scripts/build-br.js` (version .br).
+- `npm run build` = esbuild → `app.min.js`, `style.min.css`, `tv.min.js`, `tv.min.css`, `vendor/qrcode.min.js` + `scripts/build-br.js` (versión .br). `app.js` y `tv.js` comparten los archivos de `public/comun/`, y esbuild los junta. Los de la TV se compilan para navegadores de 2018 en adelante (`chrome63`).
 - Endpoint de salud: `GET /healthz` → `ok`.
 
 ---
@@ -83,6 +83,31 @@ npm test         # compila y corre las pruebas automáticas
 8. **¡Premio!** — Se detecta solo al marcar: tarjeta con el premio, el ganador y **su cartón, con los números con los que ganó**, para que todos lo revisen; fanfarria, confeti y la voz. A quien gana le dice **¡Ganaste!** y a los demás, quién ganó. La tarjeta se quita sola con la siguiente balota y se vuelve a abrir tocando el nombre del ganador, arriba del cartón. Los premios se suman en un **marcador** (🏆) que sigue en la sala de una ronda a otra.
 9. **Otra ronda** — Un toque en *"Otra ronda"* y empieza de una vez, con los mismos cartones. *"Cartones nuevos"* reparte otros números, la misma cantidad que llevaba cada quien. Para cambiar el modo, la voz o cuántos cartones: *"Opciones" → "Volver a la sala"*. A mitad de partida está en el botón de ajustes, *"Nueva ronda"*.
 
+### 📺 En la TV
+
+La TV muestra la balota gigante, el tablero con los 75 números, qué se juega, a quién le falta uno y el cartón de quien gana. También **canta**: mientras tenga sonido, el celular del cantor se calla. Todo se maneja desde los celulares; en la TV solo se presiona **OK una vez**.
+
+1. En el navegador de la TV se abre la dirección del juego con **`/tv`** al final: `192.168.x.x:3000/tv` en casa o `bingo-familiar-co.onrender.com/tv` en línea.
+2. Se presiona **Empezar en esta TV**. Hace falta ese OK para que el navegador deje sonar la voz.
+3. Aparecen un **QR gigante** y un código. Hay dos maneras de seguir:
+   - **Empezar desde la TV:** todos escanean el QR. **El primero que entra dirige** el juego desde su celular.
+   - **Ya hay una sala en el celular:** el cantor toca **Mostrar en una TV** (en la sala o, durante la partida, en el botón de compartir) y escribe el código de la TV.
+
+- La TV **no es un jugador**: no sale en la lista, no lleva cartones ni puede quedar dirigiendo.
+- Si la TV se apaga, se desconecta o se queda sin sonido, **la voz vuelve sola** al celular del cantor. Al volver, la TV se pone al día sin repetir lo que ya pasó.
+- Si todos se van, la TV vuelve a la espera con el mismo código. Se quita desde el celular en *TV conectada → Quitarla*.
+- Sirve en el navegador de la TV, en un computador conectado por HDMI o en un TV Box. Si el navegador es demasiado antiguo, la página lo dice.
+
+### Entrar con la partida empezada
+
+Quien llega tarde **juega de una vez**: recibe tantos cartones como los demás, con los números que ya salieron **marcados**. Para que sea justo:
+
+- Nunca le toca un cartón que ya tenga hecho el premio que se está jugando: a todos les falta al menos un número.
+- Salir y volver a entrar **no cambia los cartones**: recibe los mismos que tenía.
+- Si la ronda ya se ganó o ya no quedan balotas, mira y juega en la siguiente.
+
+El código y el QR están en el botón de compartir, arriba, durante toda la partida.
+
 ### Empates
 
 Si varias personas completan la jugada **con la misma balota, comparten el premio**, sin importar quién toque primero la pantalla. Se puede empatar hasta que salga la siguiente balota.
@@ -93,7 +118,8 @@ Si varias personas completan la jugada **con la misma balota, comparten el premi
 |---|---|
 | 🎤 **Cantor** | Crea la sala, elige modo y voz, saca las balotas, reinicia la ronda. Puede **dirigir y jugar** o **solo dirigir**. |
 | 🎫 **Jugador** | Recibe sus cartones (o los elige, en modo Libre) y marca los números. |
-| 👀 **Espectador** | Entra con el código cuando la partida ya empezó. Ve la partida en vivo (balota actual, tablero con los 75 números, chat, ganador) pero no marca ni reclama. En la siguiente ronda recibe la misma cantidad de cartones que los demás (o los elige, en modo Libre) y pasa a jugar. |
+| 👀 **Espectador** | Entra cuando la ronda ya se ganó o se está acabando. Ve la partida en vivo (balota actual, tablero con los 75 números, chat, ganador) pero no marca ni reclama. En la siguiente ronda recibe la misma cantidad de cartones que los demás (o los elige, en modo Libre) y pasa a jugar. |
+| 📺 **TV** | Muestra la sala en grande y canta. No juega ni dirige. |
 
 ### Modos
 
@@ -152,7 +178,7 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - 😂 **Reacciones** durante la partida (👏 🎉 😂 😱 ❤️): vuelan por la pantalla de todos. Los jugadores las tienen abajo; el cantor, en el botón 😀.
 - 💬 **Chat corto** (botón arriba a la derecha): mensajes (máx. 120 caracteres, últimos 60).
 - 📳 **Sonido y vibración** al marcar un número y cuando te falta uno (el iPhone no permite vibrar desde una página web).
-- 📤 **Compartir enlace** (lobby y juego): menú de compartir del móvil o WhatsApp → `…/?room=CODIGO`.
+- 📤 **Compartir enlace** (lobby y juego): menú de compartir del móvil o WhatsApp → `…/?room=CODIGO`. Durante la partida muestra también el QR y el código, para que entre alguien más.
 - 🔔 **Avisos**: *"X se desconectó"*, *"X volvió"*, *"X salió"*, *"🎤 Ahora dirige: X"*.
 - ⏱ **Estadísticas de ronda**: cronómetro en vivo y, al ganar, *"2:30 · 38 balotas"*.
 - 👀 **Espectadores** (ver arriba).
@@ -180,7 +206,11 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 
 **Se cayó el cantor** — Se le esperan 20 segundos y, si no vuelve, el rol pasa al siguiente jugador conectado (no a un espectador, salvo que no quede nadie más). El creador lo recupera al reconectar.
 
-**Entré con el código y la partida ya había empezado** — Entras como **espectador**. En la próxima ronda recibes tus cartones (o los eliges, en modo Libre) y juegas.
+**Entré con el código y la partida ya había empezado** — Juegas de una vez: recibes tus cartones (o los eliges, en modo Libre) con los números que ya salieron marcados. Solo si la ronda ya se ganó o se está acabando entras como **espectador**, y juegas en la próxima.
+
+**La TV no suena** — Sube el volumen de la TV y presiona OK otra vez en el control. Mientras la TV no tenga sonido, canta el celular del cantor.
+
+**La TV dice que su navegador es muy antiguo** — Conecta un computador por HDMI o un TV Box y abre ahí la misma dirección, `/tv`.
 
 **Quiero jugar con gente de otra casa** — Usa el enlace en línea: **https://bingo-familiar-co.onrender.com** (no hace falta Wi‑Fi común ni Tailscale).
 
@@ -209,6 +239,8 @@ server.js                 Servidor Express + Socket.IO (salas, cartones, bolas, 
 public/index.html         Interfaz (HTML; el CSS se incrusta al servirla)
 public/style.css          Estilos (+ style.min.css)
 public/app.js             Lógica del cliente (+ app.min.js)
+public/tv.html, tv.css, tv.js  La TV: página aparte y liviana (+ tv.min.css, tv.min.js)
+public/comun/             Lo que comparten el celular y la TV: juego.js (modos y reglas), voz.js, pantalla.js
 public/audio/<voz>/       488 grabaciones por voz, 8 voces
 public/audio/despierta.mp4  Video sin sonido que mantiene la pantalla encendida sin HTTPS
 public/vendor/            socket.io.min.js · qrcode.min.js
@@ -219,6 +251,8 @@ test/servidor.test.js     Pruebas de reglas y salas
 test/app.test.js          Pruebas de la página en un navegador simulado (jsdom)
 test/celular.test.js      Pruebas de cartones grandes, cuánto falta, reacciones y marcador
 test/voz.test.js          Pruebas de las grabaciones y de cuándo suena cada frase
+test/entrar-tarde.test.js  Pruebas de entrar con la partida empezada
+test/tv.test.js           Pruebas de la TV: servidor, pantalla y celular conectado
 test/helpers.js           Utilidades de las pruebas
 render.yaml               Blueprint de Render
 package.json              Versión, dependencias y scripts (start, build, test)
@@ -231,9 +265,9 @@ package.json              Versión, dependencias y scripts (start, build, test)
 
 ### Pruebas
 
-`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, otra ronda, cartón ganador, sonido por dispositivo, marcas sin conexión, pantalla encendida, voces, audio trabado, colores y barras de Android, y la versión. Tarda alrededor de un minuto. Conviene correrlas antes de cada `git push`.
+`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, otra ronda, cartón ganador, sonido por dispositivo, marcas sin conexión, pantalla encendida, voces, audio trabado, colores y barras de Android, entrar con la partida empezada, la TV, y la versión. Tarda alrededor de un minuto. Conviene correrlas antes de cada `git push`.
 
 ### API de eventos (Socket.IO, resumen)
 
-`createRoom`, `joinRoom`, `checkSession`, `rejoinRoom`, `leaveRoom`, `setCards`, `setCardsPerPlayer`, `setGameMode`, `setVoice`, `startGame`, `drawBall`, `toggleAutoDraw`, `setAutoSpeed`, `markCell`, `claimBingo`, `resetGame`, `kickPlayer`, `chatSend`, `react`
-→ Emite: `roomUpdate`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`.
+`createRoom`, `joinRoom`, `checkSession`, `rejoinRoom`, `leaveRoom`, `setCards`, `setCardsPerPlayer`, `setGameMode`, `setVoice`, `startGame`, `drawBall`, `toggleAutoDraw`, `setAutoSpeed`, `markCell`, `claimBingo`, `resetGame`, `kickPlayer`, `chatSend`, `react`, `openScreen`, `screenVoice`, `attachScreen`, `detachScreens`
+→ Emite: `roomUpdate`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`, `screenRoom`.

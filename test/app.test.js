@@ -96,18 +96,50 @@ test('al recargar se vuelve solo a la sala', async () => {
   assert.equal(again.text('#gameCode'), room.id);
 });
 
-test('el espectador ve la balota actual, las anteriores y el tablero', async () => {
-  const { host, room } = await playing();
-  await h.draw(host, room, [5, 20, 72]);
+test('quien entra con la ronda ya ganada mira el tablero, y en la siguiente juega', async () => {
+  const host = await h.createRoom('Rosa', { cards: 1 });
+  await host.send('setGameMode', { mode: 'esquinas' });
+  await h.startManual(host);
+  const room = h.rooms.get(host.roomId);
+  await h.winCorners(host, room, host);
+  const balls = room.calledNumbers.slice();
   const page = track(await h.joinWithPage(host.roomId, 'Tía Eva'));
-  await h.until('ve la balota', () => page.text('#currentBall') === 'O72');
+  await h.until('ve la balota', () => page.text('#currentBall').endsWith(String(balls[3])));
   assert.equal(page.view(), 'game');
   assert.equal(page.visible('#boardPanel'), true);
   assert.equal(page.visible('#playerPanel'), false);
-  assert.deepEqual(page.$$('#recentBalls .ball').map((b) => b.textContent), ['72', '20', '5']);
-  assert.deepEqual(page.$$('#board .on').map((b) => b.textContent), ['5', '20', '72']);
-  await h.draw(host, room, [33]);
-  await h.until('ve la siguiente', () => page.text('#currentBall') === 'N33' && page.$$('#board .on').length === 4);
+  assert.equal(page.visible('#startCard'), false);
+  assert.match(page.text('#boardNote'), /En la próxima ronda juegas/);
+  assert.deepEqual(page.$$('#recentBalls .ball').map((b) => b.textContent), balls.slice().reverse().map(String));
+  assert.deepEqual(page.$$('#board .on').map((b) => Number(b.textContent)), balls.slice().sort((a, b) => a - b));
+  await host.send('resetGame', { keepCards: true, start: true });
+  await h.until('ya juega', () => page.visible('#playerPanel') && page.$$('.cell').length === 25);
+});
+
+test('entrar con la partida empezada: recibe cartones, con lo que ya salió marcado, y juega', async () => {
+  const { host, page: mateo, room } = await playing();
+  await host.send('setCardsPerPlayer', { count: 1 }); // ya no se puede: sigue en modo Libre
+  await h.draw(host, room, [5, 20, 72]);
+  const page = track(await h.joinWithPage(host.roomId, 'Tía Eva'));
+  await h.until('los demás se enteran', () => mateo.$('#toast') && /Tía Eva entró a la partida/.test(mateo.text('#toast')));
+  assert.equal(page.view(), 'game');
+  assert.equal(page.visible('#latePick'), true, 'en modo Libre elige cuántos');
+  assert.equal(page.visible('#startCard'), false);
+  page.click('#lateCardCount [data-count="2"]');
+  await h.until('ya tiene sus cartones', () => page.$$('.bingo-card').length === 2);
+  assert.equal(page.visible('#startCard') || !page.$('#startCard').classList.contains('hidden'), true, 'se le dice qué se juega');
+  assert.equal(page.text('#startGoal'), 'Ahora se juega: Línea');
+  assert.match(page.text('#startHint'), /salieron 3 balotas: las que tienes te llegan marcadas/);
+  const called = page.$$('.cell.called');
+  assert.ok(called.every((c) => c.classList.contains('marked')));
+  assert.equal(called.length, page.$$('.cell').filter((c) => ['5', '20', '72'].includes(c.textContent)).length);
+
+  const eva = [...room.players.values()].find((p) => p.name === 'Tía Eva');
+  const idx = eva.cards[0].cells.findIndex((c, i) => !c.free && !eva.marked[0].has(i));
+  await h.draw(host, room, [eva.cards[0].cells[idx].num]);
+  const cell = await h.until('la siguiente se puede marcar', () => page.$$('.cell.called').find((c) => !c.classList.contains('marked')));
+  cell.click();
+  await h.until('queda marcada', () => eva.marked[0].has(idx));
 });
 
 test('el cartel de ¡LÍNEA! se quita solo al salir la siguiente balota', async () => {
@@ -275,7 +307,7 @@ test('la versión se ve en la portada y avisa cuando hay una más nueva', async 
   const version = require('../package.json').version;
   assert.match(page.text('.app-version'), new RegExp(`^Versión ${version.replaceAll('.', '\\.')} · abc1234`));
   page.window.__BINGO_V__ = 'version-vieja';
-  page.window.loadServerInfo();
+  page.inside.loadServerInfo();
   await h.until('ofrece actualizar', () => page.$('.app-version').classList.contains('stale'));
   assert.match(page.text('.app-version'), /versión nueva/i);
 });
@@ -296,7 +328,7 @@ async function hosting({ setup } = {}) {
 }
 const CORNERS = [0, 4, 20, 24];
 const win = async ({ page, room, ana, card }) => {
-  await h.until('la página terminó de girar', () => !page.window.eval('state.spinning'));
+  await h.until('la página terminó de girar', () => !page.inside.state.spinning);
   for (const n of h.numsOf(card(), CORNERS)) room.calledNumbers.push(n);
   for (const i of CORNERS) await h.mark(ana, i);
   await h.until('sale el cartel', () => page.visible('#winOverlay') && page.visible('#btnAgain'));
@@ -375,7 +407,7 @@ test('la marca se ve al tocar; si el servidor no la acepta se deshace', async ()
 
   room.calledNumbers = []; // el servidor ya no la acepta
   const c = page.$('.cell[data-cell="9"]');
-  page.window.eval(`state.cardsCalled.add(${me.cards[0].cells[9].num})`);
+  page.inside.state.cardsCalled.add(me.cards[0].cells[9].num);
   c.click();
   assert.equal(c.classList.contains('marked'), true);
   await h.until('se deshace', () => !c.classList.contains('marked'));
@@ -386,7 +418,7 @@ test('lo que se marca sin conexión llega al volver', async () => {
   const { host, page, room, me } = await playing();
   await h.draw(host, room, [me.cards[0].cells[7].num]);
   const cell = await h.until('se habilita', () => calledCell(page));
-  page.window.eval('socket.io.engine.close()');
+  page.inside.socket.io.engine.close();
   await h.until('avisa que se cortó', () => /Conexión perdida/.test(page.text('#toast')));
   cell.click();
   assert.equal(cell.classList.contains('marked'), true);
@@ -415,13 +447,14 @@ test('salir siempre pregunta, también en la sala de espera', async () => {
 
 test('el QR y el enlace llevan la dirección numérica, no "Bingo.local"', async () => {
   const page = track(await h.openPage('/'));
-  const url = (host, info) => { page.window.eval(`serverInfo = ${JSON.stringify(info)}`); return page.window.eval(`(${page.window.baseUrl.toString().replaceAll('location.hostname', '"' + host + '"').replaceAll('isLocalHost()', 'true').replaceAll('location.origin', '"http://' + host + ':3000"')})()`); };
+  const url = (host, info) => page.inside.baseUrl(info, { hostname: host, origin: `http://${host}:3000` });
   const info = { localName: 'Bingo.local', port: 3000, urls: ['http://192.168.1.5:3000'] };
   assert.equal(url('localhost', info), 'http://192.168.1.5:3000');
   assert.equal(url('Bingo.local', info), 'http://192.168.1.5:3000');
   assert.equal(url('127.0.0.1', info), 'http://192.168.1.5:3000');
   assert.equal(url('192.168.1.9', info), 'http://192.168.1.9:3000', 'si ya se entró por una, es la que sirve');
   assert.equal(url('localhost', { ...info, urls: [] }), 'http://Bingo.local:3000', 'sin red, la que haya');
+  assert.equal(url('bingo.ejemplo.com', info), 'http://bingo.ejemplo.com:3000', 'por internet, la pública');
 });
 
 test('sin HTTPS la pantalla se mantiene encendida con un video, solo durante la partida', async () => {

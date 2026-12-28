@@ -7,6 +7,8 @@ const root = path.join(__dirname, '..');
 const files = [
   'public/app.min.js',
   'public/style.min.css',
+  'public/tv.min.js',
+  'public/tv.min.css',
   'public/vendor/socket.io.min.js',
   'public/vendor/qrcode.min.js',
   'public/favicon.svg',
