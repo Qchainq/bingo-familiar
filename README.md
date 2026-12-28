@@ -27,7 +27,7 @@ Abre **https://bingo-familiar-co.onrender.com** en el PC del cantor y en los cel
 
 ### 🏷️ ¿Qué versión está publicada?
 
-En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.2.0 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
+En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.3.0 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
 
 - **Comprobar un despliegue:** el código del commit debe ser el mismo del último commit en GitHub (`git log -1 --format=%h`). Si no coincide, falta el *Manual Deploy* o todavía no termina.
 - Si un dispositivo tiene abierta una versión anterior, ahí mismo dice **"Hay una versión nueva. Toca para actualizar."**
@@ -116,12 +116,15 @@ Los cartones se generan con `crypto.randomInt` (Fisher‑Yates). **No se repiten
 
 ---
 
-## 🎙️ Las 8 voces
+## 🎙️ Las 11 voces
 
-El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas son **neuronales en español**, pregeneradas (audio offline):
+El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas están **grabadas de antemano** (no dependen de ningún servicio al jugar). Las tres primeras son las más expresivas; **Ximena** viene elegida:
 
 | Voz | Acento | Género |
 |---|---|---|
+| 🇪🇸 Ximena | Española, muy animada | Femenina |
+| ✨ Emma | Animada | Femenina |
+| ✨ Andrew | Animado | Masculina |
 | 🇨🇴 Salomé | Colombiana | Femenina |
 | 🇨🇴 Gonzalo | Colombiano | Masculina |
 | 🇲🇽 Dalia | Mexicana | Femenina |
@@ -131,7 +134,15 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas son 
 | 🇦🇷 Elena | Argentina | Femenina |
 | 🇦🇷 Tomás | Argentino | Masculina |
 
-- Audios en `public/audio/<voz>/`: `ball-1…75.mp3`. (`intro.mp3`, la frase del comienzo, ya no se usa.)
+- **Lo que dicen**, además del número:
+  - Al empezar: *"¡Ojo al cartón, que esto se prendió!"*.
+  - Después de algunos números, su dicho (*22: "¡Los dos patitos!"*, *13: "¡Toquen madera!"*) o una frase de ánimo. Nunca en dos balotas seguidas.
+  - Cuando a alguien le falta uno (*"¡Cuidado, alguien está que gana!"*).
+  - Al ganar: *"¡Bingo, bingo! ¡Felicidades! ¡Ganó Freddy!"*, con el nombre de quien ganó. (En *Línea + Cartón lleno*, el primer premio dice *"¡Línea, línea!"*.) Hay unos 400 nombres y parentescos grabados; si el nombre no está, o si dos jugadores se llaman igual, lo dice la voz del dispositivo.
+  - Los números mandan: una frase solo suena si cabe entera antes de la próxima balota, y un premio espera a que termine el número.
+  - En la sala, el interruptor **"Con frases divertidas"** las apaga; quedan los números y los premios.
+- Audios en `public/audio/<voz>/`: `intro`, `ball-1…75`, `dicho-<número>`, `animo-1…12`, `casi-1…5`, `gana-…` y `gano-<nombre>` (537 por voz). `nombres.json` es la lista de nombres.
+- **Cambiar frases o agregar nombres de la familia:** se editan en `scripts/voces.py` (`NOMBRES`) y se graban con `npm run voces` (necesita internet, [uv](https://docs.astral.sh/uv/) y ffmpeg). Para rehacer una grabación, borra antes su archivo.
 - Se reproducen con **Web Audio API** (el mismo AudioContext del pitido: funciona en iPhone aunque no toques la pantalla) con respaldo `<audio>` y, por último, la voz del sistema (`speechSynthesis`).
 - **Solo suena en el dispositivo del cantor**; los celulares de los jugadores no hablan.
 - Durante la partida la app pide **Wake Lock** en todos los dispositivos para que la pantalla no se apague.
@@ -198,13 +209,15 @@ server.js                 Servidor Express + Socket.IO (salas, cartones, bolas, 
 public/index.html         Interfaz (HTML; el CSS se incrusta al servirla)
 public/style.css          Estilos (+ style.min.css)
 public/app.js             Lógica del cliente (+ app.min.js)
-public/audio/<voz>/       75 balotas por voz, 8 voces
+public/audio/<voz>/       537 grabaciones por voz, 11 voces
 public/vendor/            socket.io.min.js · qrcode.min.js
 public/manifest.webmanifest, sw.js, icon-192.png, icon-512.png, favicon.svg, favicon.ico, apple-touch-icon.png
 scripts/build-br.js       Genera los .br (Brotli) al hacer npm run build
+scripts/voces.py          Libreto y grabación de las voces (npm run voces)
 test/servidor.test.js     Pruebas de reglas y salas
 test/app.test.js          Pruebas de la página en un navegador simulado (jsdom)
 test/celular.test.js      Pruebas de cartones grandes, cuánto falta, reacciones y marcador
+test/voz.test.js          Pruebas de las grabaciones y de cuándo suena cada frase
 test/helpers.js           Utilidades de las pruebas
 render.yaml               Blueprint de Render
 package.json              Versión, dependencias y scripts (start, build, test)
@@ -217,7 +230,7 @@ package.json              Versión, dependencias y scripts (start, build, test)
 
 ### Pruebas
 
-`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador y la versión. Tarda unos 20 segundos. Conviene correrlas antes de cada `git push`.
+`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, voces y la versión. Tarda unos 20 segundos. Conviene correrlas antes de cada `git push`.
 
 ### API de eventos (Socket.IO, resumen)
 

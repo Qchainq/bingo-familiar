@@ -88,7 +88,34 @@ const mark = (c, cellIndex, marked = true, cardIndex = 0) => c.send('markCell', 
 const numsOf = (card, cells) => cells.map((i) => card.cells[i].num);
 
 // --- La página real en un navegador simulado ---
-async function openPage(path = '/', { session, name = 'Mateo' } = {}) {
+// `sound`: lista donde se anota qué grabaciones suenan; `seconds(archivo)` dice cuánto duran.
+function fakeAudio(w, { log, seconds }) {
+  const get = w.fetch;
+  w.fetch = (url, opt) => {
+    if (!/^audio\/.*mp3$/.test(url)) return get(url, opt);
+    const file = { name: String(url).split('/').pop().replace('.mp3', ''), slice: () => file };
+    return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(file) });
+  };
+  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+  const wire = (o) => Object.assign(o, { connect: (to) => to });
+  w.speechSynthesis = { cancel() {}, getVoices: () => [], speak(u) { log.push(u.text); setTimeout(() => u.onend && u.onend(), 20); } };
+  w.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  w.AudioContext = class {
+    constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
+    createGain() { return wire({ gain: param() }); }
+    createOscillator() { return wire({ frequency: param(), start() {}, stop() {} }); }
+    decodeAudioData(file) { return Promise.resolve({ name: file.name, duration: seconds(file.name) }); }
+    createBufferSource() {
+      const node = wire({
+        start() { log.push(node.buffer.name); node.timer = setTimeout(() => { log.push(`fin ${node.buffer.name}`); node.onended(); }, node.buffer.duration * 1000); },
+        stop() { clearTimeout(node.timer); log.push(`corte ${node.buffer.name}`); },
+      });
+      return node;
+    }
+  };
+}
+
+async function openPage(path = '/', { session, name = 'Mateo', sound, store = {} } = {}) {
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => {
@@ -102,6 +129,7 @@ async function openPage(path = '/', { session, name = 'Mateo' } = {}) {
     beforeParse(w) {
       w.fetch = (url, opt) => fetch(new URL(url, base + path), opt);
       w.scrollTo = () => {};
+      if (sound) fakeAudio(w, sound);
       w.Element.prototype.scrollIntoView = () => {};
       w.HTMLMediaElement.prototype.play = function play() {
         if (this.onplaying) this.onplaying();
@@ -109,6 +137,7 @@ async function openPage(path = '/', { session, name = 'Mateo' } = {}) {
       };
       w.HTMLMediaElement.prototype.pause = () => {};
       w.localStorage.setItem('bingoName', name);
+      Object.entries(store).forEach(([k, v]) => w.localStorage.setItem(k, v));
       if (session) w.localStorage.setItem('bingoSession_v1', JSON.stringify(session));
     },
   });

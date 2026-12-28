@@ -339,6 +339,11 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .voice-opt strong { display: block; font-size: 16px; font-weight: 800; }
 .voice-opt small { font-size: 13px; color: var(--ink-2); }
 .voice-opt.active { background: #fff; box-shadow: inset 0 0 0 3px var(--cta); }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; margin-top: 8px; text-align: left; font-size: 15px; font-weight: 700; }
+.switch i { flex: 0 0 50px; height: 30px; border-radius: 15px; background: #8d86ab; position: relative; transition: background .2s; }
+.switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.switch[aria-checked="true"] i { background: var(--ok); }
+.switch[aria-checked="true"] i::after { transform: translateX(20px); }
 
 .lobby-bar {
   position: sticky; bottom: 0; z-index: 5;

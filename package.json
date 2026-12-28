@@ -1,12 +1,13 @@
 {
   "name": "bingo-familiar",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Bingo familiar multidispositivo para jugar en la misma red Wi-Fi",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "pretest": "npm run build",
     "test": "node --test test/*.test.js",
+    "voces": "uv run --with edge-tts --with numpy scripts/voces.py",
     "build": "esbuild public/app.js --minify --outfile=public/app.min.js && esbuild public/style.css --minify --outfile=public/style.min.css && esbuild public/vendor/qrcode.js --minify --outfile=public/vendor/qrcode.min.js && node scripts/build-br.js"
   },
   "dependencies": {

@@ -1,8 +1,6 @@
 // Jugar desde el celular: cartones grandes, cuánto falta, reacciones y premios.
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const h = require('./helpers.js');
 
 let opened = [];
@@ -91,11 +89,6 @@ test('al empezar se explica cómo se gana, sin tapar la primera balota', async (
   assert.equal(page.text('#startGoal'), 'Gana quien complete el borde del cartón.');
   await h.draw(host, room, [numOf(me, 0, 0)]);
   await h.until('se quita al salir la balota', () => page.$('#startCard').classList.contains('hidden'));
-});
-
-test('la voz ya no dice "suerte para todos, primera balota"', () => {
-  const code = fs.readFileSync(path.join(__dirname, '../public/app.min.js'), 'utf8');
-  assert.doesNotMatch(code, /intro\.mp3|[Ss]uerte para todos|[Pp]rimera balota!/);
 });
 
 test('la barra dice cuánto falta y señala el número que hace ganar', async () => {

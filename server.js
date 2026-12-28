@@ -276,7 +276,7 @@ function roomState(room) {
     autoDraw: !!room.autoDraw,
     autoSpeed: room.autoSpeed || 'normal',
     gameMode: room.gameMode || 'linea-completa',
-    voice: room.voice || 'salome',
+    voice: room.voice || VOICE_IDS[0],
     cardsPerPlayer: room.cardsPerPlayer, // 0 = cada quien elige
     winners: Object.fromEntries(
       Object.entries(room.winners || {}).map(([goal, prize]) => [goal, prizeSummary(prize)])
@@ -345,7 +345,7 @@ LINES.push([4, 8, 12, 16, 20]);
 // Modos de juego disponibles
 const GAME_MODES = ['linea', 'doble-linea', 'carton-lleno', 'linea-completa', 'esquinas', 'marco', 'x'];
 // Voces de narración disponibles (cada una en public/audio/<id>/).
-const VOICE_IDS = ['salome', 'gonzalo', 'dalia', 'jorge', 'elvira', 'alvaro', 'elena', 'tomas'];
+const VOICE_IDS = ['ximena', 'emma', 'andrew', 'salome', 'gonzalo', 'dalia', 'jorge', 'elvira', 'alvaro', 'elena', 'tomas'];
 const REACTIONS = ['👏', '🎉', '😂', '😱', '❤️'];
 // Objetivos de cada modo (en orden: se premian uno tras otro)
 const MODE_GOALS = {
@@ -454,7 +454,10 @@ function drawOne(room) {
   room.ballSeq += 1;
   room.lastDrawAt = Date.now();
   // Avisar primero el sorteo (para animar) y luego el estado completo.
-  io.to(room.id).emit('ballDrawn', { ball: room.currentBall, ballSeq: room.ballSeq });
+  // nextIn: cuánto falta para la próxima (0 = a mano), para que al cantor solo le
+  // suene una frase divertida si cabe entera antes de la siguiente balota.
+  const nextIn = room.autoDraw ? Math.max(1, Math.round(room.autoNextAt - Date.now())) : 0;
+  io.to(room.id).emit('ballDrawn', { ball: room.currentBall, ballSeq: room.ballSeq, nextIn });
   emitRoom(room);
   return true;
 }
@@ -468,7 +471,7 @@ function stopAutoDraw(room) {
 }
 
 // Ritmos del sorteo automático: pausa aleatoria entre balota y balota (ms).
-// El ritmo "rápido" debe superar la duración del audio de la balota (hasta 3.1 s)
+// El ritmo "rápido" debe superar la duración del audio de la balota (hasta 2.5 s)
 // para que la voz de una balota no se pise con la siguiente.
 const AUTO_SPEEDS = {
   rapido: [3200, 4200],
@@ -484,9 +487,12 @@ function autoInterval(room) {
 // Programa la próxima balota automática (sustituye a la que estuviera pendiente).
 function scheduleAutoStep(room, delay) {
   clearTimeout(room.autoTimer);
+  room.autoNextAt = Date.now() + delay;
   room.autoTimer = setTimeout(() => {
     room.autoTimer = null;
-    if (room.autoDraw && drawOne(room)) scheduleAutoStep(room, autoInterval(room));
+    const next = autoInterval(room);
+    room.autoNextAt = Date.now() + next;
+    if (room.autoDraw && drawOne(room)) scheduleAutoStep(room, next);
   }, delay);
 }
 
@@ -540,7 +546,7 @@ io.on('connection', (socket) => {
         ballSeq: 0,
         winners: {},
         gameMode: 'linea-completa',
-        voice: VOICE_IDS.includes(data?.voice) ? data.voice : 'salome',
+        voice: VOICE_IDS.includes(data?.voice) ? data.voice : VOICE_IDS[0],
         cardsPerPlayer: [1, 2, 3, 4].includes(data?.cards) ? data.cards : 0,
         autoDraw: false,
         autoSpeed: 'normal',

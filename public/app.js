@@ -67,7 +67,11 @@ function ballHtml(num) {
 }
 
 // Voces neurales disponibles para narrar las balotas (carpetas en public/audio/<id>/).
+// Las tres primeras son las más expresivas; `npm run voces` las graba (scripts/voces.py).
 const VOICES = [
+  { id: 'ximena', name: 'Ximena', desc: 'Muy animada · femenina', flag: '🇪🇸' },
+  { id: 'emma', name: 'Emma', desc: 'Animada · femenina', flag: '✨' },
+  { id: 'andrew', name: 'Andrew', desc: 'Animado · masculina', flag: '✨' },
   { id: 'salome', name: 'Salomé', desc: 'Colombiana · femenina', flag: '🇨🇴' },
   { id: 'gonzalo', name: 'Gonzalo', desc: 'Colombiano · masculina', flag: '🇨🇴' },
   { id: 'dalia', name: 'Dalia', desc: 'Mexicana · femenina', flag: '🇲🇽' },
@@ -80,7 +84,7 @@ const VOICES = [
 function voiceMeta(id) { return VOICES.find((v) => v.id === id) || VOICES[0]; }
 function voiceDir() {
   const v = state.room && state.room.voice;
-  return VOICES.some((x) => x.id === v) ? v : 'salome';
+  return VOICES.some((x) => x.id === v) ? v : VOICES[0].id;
 }
 
 const GOAL_LABEL = {
@@ -335,7 +339,7 @@ function pickVoice() {
   }
 }
 
-function speak(text, onStart) {
+function speak(text, onStart, onEnd) {
   try {
     const u = new SpeechSynthesisUtterance(text);
     const v = pickVoice();
@@ -344,6 +348,7 @@ function speak(text, onStart) {
     u.pitch = 1.05; // tono ligeramente más alto (natural femenino)
     u.rate = 0.92; // un poco más pausado y claro
     if (onStart) u.onstart = onStart;
+    if (onEnd) u.onend = onEnd;
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
   } catch (e) { /* sin síntesis de voz */ }
@@ -361,8 +366,9 @@ function speakBall(letter, num, onStart) {
 let voiceAudioEl = null;
 let voiceUnlocked = false;
 let currentVoiceAudio = null; // <audio> en uso
-let currentVoiceSource = null; // AudioBufferSourceNode en uso
-const voiceBuffers = new Map(); // src -> AudioBuffer decodificado
+let currentVoiceSource = null; // { node, gain } en uso
+let voiceTurn = 0; // lo último que se pidió decir: si algo tarda en cargar, ya no pisa a lo nuevo
+const voiceFiles = new Map(); // src -> Promise<ArrayBuffer>
 
 function getVoiceAudioEl() {
   if (!voiceAudioEl) {
@@ -384,54 +390,75 @@ function unlockVoiceAudio() {
 }
 
 function stopCurrentVoice() {
+  try { speechSynthesis.cancel(); } catch (e) { /* sin síntesis de voz */ }
   if (currentVoiceAudio && !currentVoiceAudio.ended && !currentVoiceAudio.paused) {
     try { currentVoiceAudio.pause(); } catch (e) { /* nada */ }
   }
   if (currentVoiceSource) {
-    try { currentVoiceSource.stop(); } catch (e) { /* nada */ }
+    const { node, gain } = currentVoiceSource;
     currentVoiceSource = null;
+    try { // se apaga en un instante, sin chasquido
+      const t = audioCtx.currentTime;
+      gain.gain.setValueAtTime(1, t);
+      gain.gain.linearRampToValueAtTime(0, t + 0.06);
+      node.stop(t + 0.07);
+    } catch (e) { /* nada */ }
   }
 }
 
-async function loadVoiceBuffer(src) {
-  if (voiceBuffers.has(src)) return voiceBuffers.get(src);
-  const ctx = ensureAudio();
-  const res = await fetch(src);
-  if (!res.ok) throw new Error('audio ' + res.status);
-  const data = await res.arrayBuffer();
-  const buf = await ctx.decodeAudioData(data);
-  voiceBuffers.set(src, buf);
-  return buf;
+function fetchVoice(src) {
+  if (!voiceFiles.has(src)) {
+    const file = fetch(src).then((res) => {
+      if (!res.ok) throw new Error('audio ' + res.status);
+      return res.arrayBuffer();
+    });
+    file.catch(() => voiceFiles.delete(src)); // que se pueda reintentar
+    voiceFiles.set(src, file);
+  }
+  return voiceFiles.get(src);
 }
 
-async function playVoiceViaCtx(src, onStart, onFail) {
+async function loadVoiceBuffer(src) {
+  const data = await fetchVoice(src);
+  return ensureAudio().decodeAudioData(data.slice(0)); // decodificar vacía el original
+}
+
+// `fits(segundos)`: si devuelve false, no se dice (no cabe antes de la próxima balota).
+async function playVoiceViaCtx(src, { onStart, onFail, onEnd, fits }) {
+  const turn = ++voiceTurn;
   try {
     const ctx = ensureAudio();
     if (ctx.state === 'suspended') await ctx.resume();
     const buf = await loadVoiceBuffer(src);
+    if (turn !== voiceTurn || (fits && !fits(buf.duration))) return;
     stopCurrentVoice();
     const node = ctx.createBufferSource();
+    const gain = ctx.createGain();
     node.buffer = buf;
-    node.connect(ctx.destination);
-    node.onended = () => { if (currentVoiceSource === node) currentVoiceSource = null; };
-    currentVoiceSource = node;
+    node.connect(gain).connect(ctx.destination);
+    const mine = { node, gain };
+    node.onended = () => {
+      if (currentVoiceSource !== mine) return; // la interrumpió otra
+      currentVoiceSource = null;
+      if (onEnd) onEnd();
+    };
+    currentVoiceSource = mine;
     node.start();
     if (onStart) onStart();
-    return true;
   } catch (e) {
-    if (onFail) onFail();
-    return false;
+    if (onFail && turn === voiceTurn) onFail();
   }
 }
 
 // Respaldo con el elemento <audio> reutilizable.
-function playVoiceViaElement(src, onStart, onFail) {
+function playVoiceViaElement(src, { onStart, onFail, onEnd }) {
   try {
     stopCurrentVoice();
     const audio = getVoiceAudioEl();
     currentVoiceAudio = audio;
     audio.onplaying = onStart || null;
     audio.onerror = onFail || null;
+    audio.onended = onEnd || null;
     audio.src = src;
     audio.play().catch(() => { if (onFail) onFail(); });
   } catch (e) {
@@ -439,9 +466,63 @@ function playVoiceViaElement(src, onStart, onFail) {
   }
 }
 
-function playVoiceFile(src, onStart, onFail) {
+function playVoiceFile(key, opts = {}) {
   // 1) Web Audio (fiable en iPhone sin toques recientes) → 2) <audio> → 3) voz del sistema
-  playVoiceViaCtx(src, onStart, () => playVoiceViaElement(src, onStart, onFail));
+  const src = `audio/${voiceDir()}/${key}.mp3`;
+  playVoiceViaCtx(src, { ...opts, onFail: () => playVoiceViaElement(src, opts) });
+}
+
+// --- Frases divertidas entre balota y balota (las graba scripts/voces.py) ---
+const DICHOS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18, 20, 22, 24, 25, 28, 29, 30, 31, 33, 40, 44, 50, 52, 60, 64, 65, 72, 75]);
+const PHRASES = { animo: 12, casi: 5 };
+const phraseBags = {};
+const banter = {
+  on: true,
+  number: false, // ¿se está diciendo el número?
+  next: null, // lo que espera a que termine el número (un premio)
+  almost: false, // a alguien le falta 1 y aún no se ha dicho
+  rested: true, // la balota anterior fue sin frase
+  until: 0, // cuándo suena la próxima balota (0 = se sacan a mano)
+};
+try { banter.on = localStorage.getItem('bingoFrases') !== '0'; } catch (e) { /* sin almacenamiento */ }
+
+// Sin repetir ninguna hasta haberlas dicho todas.
+function nextPhrase(kind) {
+  if (!phraseBags[kind] || !phraseBags[kind].length) {
+    phraseBags[kind] = Array.from({ length: PHRASES[kind] }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+  }
+  return `${kind}-${phraseBags[kind].pop()}`;
+}
+
+function sayPhrase(key) {
+  playVoiceFile(key, {
+    fits: (secs) => {
+      const ok = !banter.until || Date.now() + secs * 1000 + 400 < banter.until; // con un respiro
+      if (!ok && key.startsWith('casi')) banter.almost = true; // se intenta tras la próxima balota
+      return ok;
+    },
+  });
+}
+
+// Terminó de decirse el número: el premio, el "falta uno" o, de vez en cuando, un chiste.
+function afterNumber(num) {
+  banter.number = false;
+  if (banter.next) {
+    const say = banter.next;
+    banter.next = null;
+    return say();
+  }
+  if (!banter.on) return undefined;
+  if (banter.almost) {
+    banter.almost = false;
+    banter.rested = false;
+    return sayPhrase(nextPhrase('casi'));
+  }
+  const joke = !banter.rested ? null
+    : DICHOS.has(num) && Math.random() < 0.75 ? `dicho-${num}`
+      : Math.random() < 0.3 ? nextPhrase('animo') : null;
+  banter.rested = !joke;
+  return joke ? sayPhrase(joke) : undefined;
 }
 
 function announceBall(ball, onStart) {
@@ -451,20 +532,112 @@ function announceBall(ball, onStart) {
   const fallback = () => {
     if (fellBack) return;
     fellBack = true;
+    afterNumber(0);
     speakBall(ball.letter, ball.num, start);
   };
-  playVoiceFile(`audio/${voiceDir()}/ball-${ball.num}.mp3`, start, fallback);
+  banter.number = true;
+  banter.next = null;
+  playVoiceFile(`ball-${ball.num}`, { onStart: start, onFail: fallback, onEnd: () => afterNumber(ball.num) });
   setTimeout(start, 1600);
 }
 
-// Escuchar la voz elegida (al seleccionarla en la sala o con "Probar"): canta un número.
+// A alguien le falta un número: se dice ya si nadie está hablando; si no, tras la próxima balota.
+function announceAlmost() {
+  if (!banter.on) return;
+  banter.almost = true;
+  if (!banter.number && !banter.until && !state.spinning && !currentVoiceSource) afterNumber(0);
+}
+
+// --- "¡Bingo, bingo! ¡Felicidades! ¡Ganó Freddy!" ---
+// Hay cientos de nombres grabados con cada voz (lista en scripts/voces.py).
+const recorded = { names: new Set(), kin: new Set() };
+
+// Fredy, Freddy y Fredi son la misma grabación. Igual que como_suena() en scripts/voces.py.
+function comoSuena(name) {
+  let t = name.toLowerCase().normalize('NFD').replace(/[^a-z]/g, '');
+  for (const [from, to] of [['chr', 'kr'], ['ph', 'f'], ['ch', '1'], ['qu', 'k'], ['h', ''], ['ce', 'se'], ['ci', 'si'],
+    ['cy', 'si'], ['c', 'k'], ['z', 's'], ['v', 'b'], ['y', 'i']]) t = t.split(from).join(to);
+  return t.replace(/(.)\1+/g, '$1');
+}
+
+// "Juan Carlos P." → juankarlos · "Tío Hernán" → ernan · "Abuela" → abuela · desconocido → null
+function nameClip(name) {
+  const words = name.split(/\s+/).map(comoSuena).filter(Boolean);
+  return [words.join(''), words.slice(0, 2).join(''), ...words].find((k) => recorded.names.has(k))
+    || words.find((k) => recorded.kin.has(k)) || null;
+}
+
+// Si dos jugadores sonarían igual (dos "Juan"), mejor que el dispositivo diga el nombre completo.
+function winnerClip(name) {
+  const clip = nameClip(name);
+  const same = state.room.players.filter((p) => nameClip(p.name) === clip).length;
+  return clip && same < 2 ? `gano-${clip}` : null;
+}
+
+// Una cosa tras otra; si algo no está grabado, lo dice la voz del dispositivo.
+function sayInOrder([step, ...rest]) {
+  if (!step) return;
+  const next = () => sayInOrder(rest);
+  const device = () => {
+    stopCurrentVoice();
+    const turn = ++voiceTurn;
+    speak(step.text, null, () => { if (turn === voiceTurn) next(); });
+  };
+  if (step.clip) playVoiceFile(step.clip, { onFail: device, onEnd: next });
+  else device();
+}
+
+// El premio se canta apenas termina el número, sin cortarlo.
+function announceWin(goal, winners) {
+  banter.almost = false;
+  const goals = MODE_GOALS_CLIENT[modeOf(state.room).id];
+  const opening = winners.length > 1 ? { clip: 'gana-empate', text: '¡Hubo empate! ¡Felicidades!' }
+    : goal === goals[goals.length - 1] ? { clip: 'gana-bingo', text: '¡Bingo, bingo! ¡Felicidades!' }
+      : { clip: 'gana-linea', text: '¡Línea, línea! ¡Felicidades!' };
+  const say = () => sayInOrder([opening, ...winners.map((n) => ({ clip: winnerClip(n), text: `¡Ganó ${n}!` }))]);
+  if (!banter.number) return void setTimeout(say, 500); // que se oiga primero la fanfarria
+  banter.next = say;
+  setTimeout(() => { if (banter.next === say) afterNumber(0); }, 3000); // por si el audio nunca avisa que terminó
+}
+
+// Al empezar: la frase de apertura, y se van bajando las grabaciones para que nada se demore.
+function announceStart() {
+  Object.assign(banter, { number: false, next: null, almost: false, rested: true, until: 0 });
+  if (banter.on) setTimeout(() => { if (!state.lastBallSeq) playVoiceFile('intro'); }, 400);
+  prefetchVoice();
+}
+
+async function prefetchVoice() {
+  const dir = voiceDir();
+  const range = (kind, n) => Array.from({ length: n }, (_, i) => `${kind}-${i + 1}`);
+  try {
+    const list = await (await fetch('audio/nombres.json')).json();
+    recorded.names = new Set(list.nombres);
+    recorded.kin = new Set(list.parientes);
+  } catch (e) { /* sin la lista, los nombres los dice el dispositivo */ }
+  const winners = state.room.players.map((p) => winnerClip(p.name)).filter(Boolean);
+  const keys = ['gana-bingo', 'gana-linea', 'gana-empate', ...winners, ...range('ball', 75)];
+  if (banter.on) keys.push(...range('casi', PHRASES.casi), ...range('animo', PHRASES.animo), ...[...DICHOS].map((n) => `dicho-${n}`));
+  for (const key of keys) {
+    if (voiceDir() !== dir || !state.isHost) return;
+    try { await fetchVoice(`audio/${dir}/${key}.mp3`); } catch (e) { return; }
+  }
+}
+
+// Escuchar la voz elegida (al seleccionarla en la sala o con "Probar"): un número y su chiste.
 function previewVoice() {
-  const num = 1 + Math.floor(Math.random() * 75);
-  playVoiceFile(`audio/${voiceDir()}/ball-${num}.mp3`, null, () => toast('No se pudo reproducir la voz.'));
+  const options = [...DICHOS];
+  const num = options[Math.floor(Math.random() * options.length)];
+  banter.until = 0;
+  playVoiceFile(`ball-${num}`, {
+    onFail: () => toast('No se pudo reproducir la voz.'),
+    onEnd: () => { if (banter.on) sayPhrase(`dicho-${num}`); },
+  });
 }
 
 // Animación de "tómbola": la balota gira mostrando números al azar y luego se revela.
 let spinTimer = null;
+const SPIN_MS = 1600;
 const SPIN_LETTERS = ['B', 'I', 'N', 'G', 'O'];
 
 // La balota grande de arriba es la misma para cantor, jugadores y espectadores.
@@ -483,7 +656,7 @@ function paintEmptyBall() {
 function startBallSpin(ball, seq) {
   state.spinning = true;
   clearInterval(spinTimer);
-  const duration = 1600;
+  const duration = SPIN_MS;
   const started = Date.now();
   spinTimer = setInterval(() => {
     const rl = SPIN_LETTERS[Math.floor(Math.random() * SPIN_LETTERS.length)];
@@ -1165,6 +1338,7 @@ socket.on('roomUpdate', (data) => {
       if (!state.announcedStart && data.ballSeq === 0) {
         state.announcedStart = true;
         showStartCard();
+        if (state.isHost) announceStart();
       }
       showView('game');
     }
@@ -1205,6 +1379,8 @@ socket.on('ballDrawn', (data) => {
   // Sigue el juego: el cartel del premio anterior no debe tapar los cartones.
   $('winOverlay').classList.add('hidden');
   hideStartCard();
+  // La voz suena cuando la balota deja de girar, y lo mismo hará la siguiente.
+  banter.until = data.nextIn ? Date.now() + data.nextIn + SPIN_MS : 0;
   startBallSpin(data.ball, data.ballSeq);
 });
 
@@ -1231,12 +1407,13 @@ socket.on('winner', (data) => {
   fanfare();
   buzz(mine ? [80, 60, 80, 60, 200] : 60);
   // La voz también suena solo en el dispositivo del cantor.
-  if (state.isHost) speak(`¡Felicitaciones! ¡${tie ? 'Empate! ¡Ganaron' : 'Ganó'} ${name}!`);
+  if (state.isHost) announceWin(data.goal, tie ? data.names : [name]);
   celebrate();
 });
 
 // A alguien le falta un solo número: que toda la mesa lo sepa.
 socket.on('almost', (data) => {
+  if (state.isHost) announceAlmost();
   const me = state.room && state.room.players.find((p) => p.id === socket.id);
   if (!me || me.pid === data.pid) return; // lo mío ya se ve en la barra y en el cartón
   toast(`🔥 ¡A ${data.name} le falta 1! (${GOAL_LABEL[data.goal]})`);
@@ -1289,10 +1466,10 @@ $('btnCreate').addEventListener('click', () => {
   const name = readName();
   localStorage.setItem('bingoName', name);
   clearSession();
-  let savedVoice = 'salome';
+  let savedVoice = VOICES[0].id;
   let savedCards = 1; // cartones por persona: los de la última sala que creó
   try {
-    savedVoice = localStorage.getItem('bingoVoice') || 'salome';
+    savedVoice = localStorage.getItem('bingoVoz') || savedVoice;
     savedCards = Number(localStorage.getItem('bingoCards') || 1);
   } catch (e) { /* nada */ }
   socket.emit('createRoom', { name, play: createRole, voice: savedVoice, cards: savedCards }, (resp) => {
@@ -1472,12 +1649,20 @@ $('voiceSelect').addEventListener('click', (e) => {
   if (!btn) return;
   socket.emit('setVoice', { voice: btn.dataset.voice }, (resp) => {
     if (!resp.ok) return toast(resp.error);
-    try { localStorage.setItem('bingoVoice', btn.dataset.voice); } catch (err) { /* nada */ }
+    try { localStorage.setItem('bingoVoz', btn.dataset.voice); } catch (err) { /* nada */ }
     previewVoice(); // que el cantor escuche cómo suena la voz elegida
   });
 });
 
 $('btnVoiceTest').addEventListener('click', previewVoice);
+
+$('btnPhrases').addEventListener('click', () => {
+  banter.on = !banter.on;
+  try { localStorage.setItem('bingoFrases', banter.on ? '1' : '0'); } catch (err) { /* nada */ }
+  renderPhrases();
+});
+function renderPhrases() { $('btnPhrases').setAttribute('aria-checked', String(banter.on)); }
+renderPhrases();
 
 $('btnDraw').addEventListener('click', () => {
   // Evita que un doble clic sortee dos balotas y se pierda la voz/animación de la primera.
@@ -1544,7 +1729,10 @@ $('btnReact').addEventListener('click', () => setReactOpen(!$('gameActions').cla
 $('reactBar').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-emoji]');
   if (!btn) return;
-  socket.emit('react', { emoji: btn.dataset.emoji });
+  // Sin respuesta: no hay conexión o el servidor quedó con una versión anterior.
+  socket.timeout(2500).emit('react', { emoji: btn.dataset.emoji }, (err) => {
+    if (err) toast('No se pudo enviar la reacción. Revisa la conexión o reinicia el servidor.');
+  });
   setReactOpen(false);
 });
 
