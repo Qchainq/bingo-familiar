@@ -16,12 +16,11 @@ afterEach(() => {
   assert.deepEqual(errors, [], 'la página no debe lanzar errores');
 });
 
-// Cantor en la página, con la partida empezada. `random`: 0 = siempre hay chiste; 0.99 = nunca.
-async function singer({ guest = 'Ana', mode = 'esquinas', seconds = () => 0.05, random = 0.99, store, play = true } = {}) {
+// Cantor en la página, con la partida empezada.
+async function singer({ guest = 'Ana', mode = 'esquinas', seconds = () => 0.05, store, play = true } = {}) {
   const log = [];
   const page = await h.openPage('/', { name: 'Lucía', sound: { log, seconds }, store });
   opened.push(page);
-  page.window.Math.random = () => random;
   page.click('#btnShowCreate');
   if (!play) page.click('#roleSelect [data-play="false"]');
   page.click('#btnCreate');
@@ -48,17 +47,17 @@ test('todas las voces tienen todas sus grabaciones, y los números son cortos', 
   const ids = [...code.slice(code.indexOf('const VOICES = ['), code.indexOf('function voiceMeta')).matchAll(/id: '(\w+)'/g)].map((m) => m[1]);
   assert.deepEqual(eval(server.match(/const VOICE_IDS = (\[.*?\]);/)[1]), ids, 'servidor y página ofrecen las mismas');
   const range = (kind, n) => Array.from({ length: n }, (_, i) => `${kind}-${i + 1}`);
-  const phrases = code.match(/const PHRASES = \{ animo: (\d+), casi: (\d+) \}/);
   const list = JSON.parse(fs.readFileSync(path.join(AUDIO, 'nombres.json'), 'utf8'));
-  const keys = ['intro', 'gana-bingo', 'gana-linea', 'gana-empate', ...range('ball', 75), ...range('animo', +phrases[1]), ...range('casi', +phrases[2]),
-    ...[...list.nombres, ...list.parientes].map((n) => `gano-${n}`),
-    ...eval(code.match(/const DICHOS = new Set\((\[.*?\])\)/)[1]).map((n) => `dicho-${n}`)];
+  const keys = ['intro', 'gana-bingo', 'gana-linea', 'gana-empate', ...range('ball', 75), ...range('casi', 2),
+    ...[...list.nombres, ...list.parientes].map((n) => `gano-${n}`)];
+  assert.equal(ids[0], 'jorge', 'de entrada canta la voz masculina latina');
   for (const id of ids) {
+    assert.deepEqual(fs.readdirSync(path.join(AUDIO, id)).filter((f) => !keys.includes(f.replace('.mp3', ''))), [], 'sin grabaciones que ya no se usan');
     for (const k of keys) {
       const file = path.join(AUDIO, id, `${k}.mp3`);
       assert.ok(fs.existsSync(file), `falta ${id}/${k}.mp3`);
       const secs = fs.statSync(file).size / (k.startsWith('gano') ? 4000 : 6000); // 32 y 48 kbps
-      assert.ok(secs > 0.4 && secs < (/^(casi|gana)/.test(k) ? 4 : 3), `${id}/${k}.mp3 dura ${secs.toFixed(1)} s`);
+      assert.ok(secs > 0.4 && secs < (k.startsWith('gana') ? 4 : 2.6), `${id}/${k}.mp3 dura ${secs.toFixed(1)} s`);
     }
   }
 });
@@ -69,25 +68,40 @@ test('abre con la frase nueva y no con la de antes', async () => {
   await h.until('dice la frase de inicio', () => spoken()[0] === 'intro');
 });
 
-test('tras el número puede venir su chiste, pero no en dos balotas seguidas', async () => {
-  const { next, spoken, log } = await singer({ random: 0 });
-  await next(22);
-  await h.until('dice el chiste', () => log.includes('fin dicho-22'));
-  await next(7);
-  await h.until('termina el número', () => log.includes('fin ball-7'));
-  await next(33);
-  await h.until('otro chiste', () => log.includes('fin dicho-33'));
-  assert.deepEqual(spoken().filter((x) => x !== 'intro'), ['ball-22', 'dicho-22', 'ball-7', 'ball-33', 'dicho-33']);
-  assert.ok(log.indexOf('fin ball-22') < log.indexOf('dicho-22'), 'espera a que termine el número');
+test('cada balota dice solo su letra y su número', async () => {
+  const script = fs.readFileSync(path.join(__dirname, '../scripts/voces.py'), 'utf8');
+  assert.match(script, /LETRAS = \['B', 'I', 'Ene', 'Ge', 'O'\]/, 'escrita "Be", la voz dice "bi"');
+  assert.match(script, /f'\{LETRAS\[\(n - 1\) \/\/ 15\]\}, \{en_palabras\(n\)\}\.'/, 'sin "con la"');
+  const { next, spoken, log } = await singer();
+  for (const n of [22, 13, 30, 7, 75]) {
+    await next(n);
+    await h.until('termina el número', () => log.includes(`fin ball-${n}`));
+  }
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.deepEqual(spoken().filter((x) => x !== 'intro'), ['ball-22', 'ball-13', 'ball-30', 'ball-7', 'ball-75']);
 });
 
-test('en automático, una frase que no cabe antes de la próxima balota no se dice', async () => {
+test('quien tenía guardada una voz que ya no está oye la de entrada', async () => {
+  const { room } = await singer({ store: { bingoCantor: 'ximena' } });
+  assert.equal(room.voice, 'jorge');
+});
+
+test('en automático, el aviso de que alguien va a ganar no pisa ningún número y al final se dice', async () => {
   h.AUTO_SPEEDS.normal = [2400, 2400];
-  const { page, log, spoken } = await singer({ random: 0, seconds: (k) => (k.startsWith('ball') ? 0.05 : 5) });
+  let long = true; // al principio el aviso no cabe entre dos balotas
+  const { page, ana, card, next, log, spoken } = await singer({ seconds: (k) => (k.startsWith('casi') && long ? 5 : 0.05) });
+  const corners = h.numsOf(card, [0, 4, 20, 24]);
+  for (const n of corners.slice(0, 3)) await next(n);
   page.click('#btnAuto');
-  await h.until('salen tres balotas', () => spoken().filter((x) => x.startsWith('ball')).length === 3, 12000);
+  await h.until('sale otra', () => spoken().filter((x) => x.startsWith('ball')).length >= 4, 9000);
+  for (const i of [0, 4, 20]) await h.mark(ana, i);
+  const balls = () => spoken().filter((x) => x.startsWith('ball')).length;
+  const seen = balls();
+  await h.until('salen dos más', () => balls() >= seen + 2, 9000);
+  assert.equal(spoken().some((x) => x.startsWith('casi')), false, 'no cabía');
+  long = false;
+  await h.until('ahora sí avisa', () => spoken().some((x) => x.startsWith('casi')), 9000);
   page.click('#btnAuto');
-  assert.deepEqual(spoken().filter((x) => !/^(ball|intro)/.test(x)), []);
   assert.equal(log.some((x) => x.startsWith('corte ball')), false, 'ningún número se corta');
 });
 
@@ -103,16 +117,6 @@ test('"a alguien le falta uno" se dice, y el premio espera a que termine el núm
   await h.until('canta el premio', () => log.includes('fin gano-ana'));
   assert.ok(log.indexOf(`fin ball-${corners[3]}`) < log.indexOf('gana-bingo'), 'no corta el número');
   assert.deepEqual(spoken().slice(-2), ['gana-bingo', 'gano-ana'], '"¡Bingo, bingo! ¡Felicidades!" y "¡Ganó Ana!"');
-});
-
-test('con las frases apagadas solo canta números y premios', async () => {
-  const { page, ana, card, next, log, spoken } = await singer({ random: 0, store: { bingoFrases: '0' } });
-  assert.equal(page.$('#btnPhrases').getAttribute('aria-checked'), 'false');
-  const corners = h.numsOf(card, [0, 4, 20, 24]);
-  for (const n of corners) await next(n);
-  for (const i of [0, 4, 20, 24]) await h.mark(ana, i);
-  await h.until('canta el premio', () => log.includes('gano-ana'));
-  assert.deepEqual(spoken(), [...corners.map((n) => `ball-${n}`), 'gana-bingo', 'gano-ana']);
 });
 
 test('dice el nombre de quien gana, esté como esté escrito', async () => {

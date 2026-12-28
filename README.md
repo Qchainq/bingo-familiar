@@ -116,32 +116,28 @@ Los cartones se generan con `crypto.randomInt` (Fisher‑Yates). **No se repiten
 
 ---
 
-## 🎙️ Las 11 voces
+## 🎙️ Las 8 voces
 
-El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas están **grabadas de antemano** (no dependen de ningún servicio al jugar). Las tres primeras son las más expresivas; **Ximena** viene elegida:
+El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas están **grabadas de antemano** (no dependen de ningún servicio al jugar). De entrada canta **Jorge**:
 
 | Voz | Acento | Género |
 |---|---|---|
-| 🇪🇸 Ximena | Española, muy animada | Femenina |
-| ✨ Emma | Animada | Femenina |
-| ✨ Andrew | Animado | Masculina |
-| 🇨🇴 Salomé | Colombiana | Femenina |
-| 🇨🇴 Gonzalo | Colombiano | Masculina |
-| 🇲🇽 Dalia | Mexicana | Femenina |
 | 🇲🇽 Jorge | Mexicano | Masculina |
-| 🇪🇸 Elvira | Española | Femenina |
-| 🇪🇸 Álvaro | Español | Masculina |
-| 🇦🇷 Elena | Argentina | Femenina |
+| 🇨🇴 Gonzalo | Colombiano | Masculina |
 | 🇦🇷 Tomás | Argentino | Masculina |
+| 🇨🇴 Salomé | Colombiana | Femenina |
+| 🇲🇽 Dalia | Mexicana | Femenina |
+| 🇦🇷 Elena | Argentina | Femenina |
+| 🇪🇸 Álvaro | Español | Masculina |
+| 🇪🇸 Elvira | Española | Femenina |
 
-- **Lo que dicen**, además del número:
+- **Lo que dicen:**
+  - Cada balota, solo su letra y su número: *"I, dieciséis"*, *"Ene, treinta"*.
   - Al empezar: *"¡Ojo al cartón, que esto se prendió!"*.
-  - Después de algunos números, su dicho (*22: "¡Los dos patitos!"*, *13: "¡Toquen madera!"*) o una frase de ánimo. Nunca en dos balotas seguidas.
-  - Cuando a alguien le falta uno (*"¡Cuidado, alguien está que gana!"*).
+  - Cuando a alguien le falta uno: *"¡Cuidado, alguien está que gana!"* o *"¡Ojo, que alguien va a ganar!"*. Es lo único que se dice entre balotas, y espera si no cabe antes de la próxima.
   - Al ganar: *"¡Bingo, bingo! ¡Felicidades! ¡Ganó Freddy!"*, con el nombre de quien ganó. (En *Línea + Cartón lleno*, el primer premio dice *"¡Línea, línea!"*.) Hay unos 400 nombres y parentescos grabados; si el nombre no está, o si dos jugadores se llaman igual, lo dice la voz del dispositivo.
-  - Los números mandan: una frase solo suena si cabe entera antes de la próxima balota, y un premio espera a que termine el número.
-  - En la sala, el interruptor **"Con frases divertidas"** las apaga; quedan los números y los premios.
-- Audios en `public/audio/<voz>/`: `intro`, `ball-1…75`, `dicho-<número>`, `animo-1…12`, `casi-1…5`, `gana-…` y `gano-<nombre>` (537 por voz). `nombres.json` es la lista de nombres.
+  - Un premio espera a que termine el número.
+- Audios en `public/audio/<voz>/`: `intro`, `ball-1…75`, `casi-1`, `casi-2`, `gana-…` y `gano-<nombre>` (488 por voz). `nombres.json` es la lista de nombres.
 - **Cambiar frases o agregar nombres de la familia:** se editan en `scripts/voces.py` (`NOMBRES`) y se graban con `npm run voces` (necesita internet, [uv](https://docs.astral.sh/uv/) y ffmpeg). Para rehacer una grabación, borra antes su archivo.
 - Se reproducen con **Web Audio API** (el mismo AudioContext del pitido: funciona en iPhone aunque no toques la pantalla) con respaldo `<audio>` y, por último, la voz del sistema (`speechSynthesis`).
 - **Solo suena en el dispositivo del cantor**; los celulares de los jugadores no hablan.
@@ -209,7 +205,7 @@ server.js                 Servidor Express + Socket.IO (salas, cartones, bolas, 
 public/index.html         Interfaz (HTML; el CSS se incrusta al servirla)
 public/style.css          Estilos (+ style.min.css)
 public/app.js             Lógica del cliente (+ app.min.js)
-public/audio/<voz>/       537 grabaciones por voz, 11 voces
+public/audio/<voz>/       488 grabaciones por voz, 8 voces
 public/vendor/            socket.io.min.js · qrcode.min.js
 public/manifest.webmanifest, sw.js, icon-192.png, icon-512.png, favicon.svg, favicon.ico, apple-touch-icon.png
 scripts/build-br.js       Genera los .br (Brotli) al hacer npm run build

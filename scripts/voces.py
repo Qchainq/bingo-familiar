@@ -1,7 +1,7 @@
 """Graba las voces del bingo (public/audio/<voz>/*.mp3).
 
     uv run --with edge-tts --with numpy scripts/voces.py            # todo lo que falte
-    uv run --with edge-tts --with numpy scripts/voces.py emma jorge # solo esas voces
+    uv run --with edge-tts --with numpy scripts/voces.py jorge      # solo esas voces
 
 Necesita internet y ffmpeg. Cada grabación queda sin silencios a los lados y con
 el mismo volumen. Para rehacer una, borra su archivo y vuelve a correrlo.
@@ -22,17 +22,14 @@ SALIDA = os.environ.get('SALIDA', os.path.join(AQUI, '..', 'public', 'audio'))
 HZ = 24000
 
 VOCES = {
-    'ximena': 'es-ES-XimenaNeural',
-    'emma': 'en-US-EmmaMultilingualNeural',
-    'andrew': 'en-US-AndrewMultilingualNeural',
-    'salome': 'es-CO-SalomeNeural',
-    'gonzalo': 'es-CO-GonzaloNeural',
-    'dalia': 'es-MX-DaliaNeural',
     'jorge': 'es-MX-JorgeNeural',
-    'elvira': 'es-ES-ElviraNeural',
-    'alvaro': 'es-ES-AlvaroNeural',
-    'elena': 'es-AR-ElenaNeural',
+    'gonzalo': 'es-CO-GonzaloNeural',
     'tomas': 'es-AR-TomasNeural',
+    'salome': 'es-CO-SalomeNeural',
+    'dalia': 'es-MX-DaliaNeural',
+    'elena': 'es-AR-ElenaNeural',
+    'alvaro': 'es-ES-AlvaroNeural',
+    'elvira': 'es-ES-ElviraNeural',
 }
 
 UNIDADES = ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce',
@@ -40,31 +37,16 @@ UNIDADES = ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho'
             'veintidós', 'veintitrés', 'veinticuatro', 'veinticinco', 'veintiséis', 'veintisiete', 'veintiocho',
             'veintinueve']
 DECENAS = {3: 'treinta', 4: 'cuarenta', 5: 'cincuenta', 6: 'sesenta', 7: 'setenta'}
-LETRAS = ['be', 'i', 'ene', 'ge', 'o']
-# El canto cambia un poco de una balota a otra, como lo haría una persona.
-CANTOS = [('¡La {l}, {n}!', 6, 4), ('¡Con la {l}, {n}!', 10, 10), ('¡La {l}... {n}!', 4, 0)]
-# Más claro todavía: lo usan la voz que viene elegida y las dos que hablan varios idiomas
-# (con los cantos de arriba, su "la i, dieciocho" no se entendía).
-CLARAS = {'ximena', 'emma', 'andrew'}
-CANTOS_CLAROS = [('¡Con la {l}! ¡El {n}!', 6, 6), ('¡Con la {l}! ¡El {n}!', 10, 14), ('¡Con la {l}! ¡El {n}!', 4, 0)]
+# Cada balota dice solo su letra y su número: "Ene, treinta."
+# La B va suelta: escrita "Be", el servicio la lee en inglés y dice "bi".
+LETRAS = ['B', 'I', 'Ene', 'Ge', 'O']
+# Balotas que se confundían (33 con 23, 35 con 25) y así se oyen más claras: texto y ritmo.
+ESPECIALES = {'jorge': {'ball-33': ('Ene, 33.', '+0%'), 'ball-35': ('Ene, treinta y cinco.', '-10%')}}
 
-# Lo que se dice después de algunos números.
-DICHOS = {
-    1: '¡El solitario!', 2: '¡La parejita!', 3: '¡Los tres mosqueteros!', 4: '¡Las patas de la mesa!',
-    5: '¡Choca esos cinco!', 6: '¡La media docena!', 7: '¡Las vidas del gato!', 8: '¡El muñeco de nieve!',
-    9: '¡Y nació el bebé!', 10: '¡Un diez en conducta!', 11: '¡El equipo completo!', 12: '¡Una docena de huevos!',
-    13: '¡Toquen madera!', 14: '¡Los enamorados!', 15: '¡La niña bonita!', 18: '¡Ya es mayor de edad!',
-    20: '¡Veinte en punto!', 22: '¡Los dos patitos!', 24: '¡Llegó la Nochebuena!', 25: '¡Feliz Navidad!',
-    28: '¡Febrero loco!', 29: '¡Año bisiesto!', 30: '¡Día de pago!', 31: '¡Feliz año nuevo!',
-    33: '¡La edad de Cristo!', 40: '¡Los cuarenta ladrones!', 44: '¡Las dos sillitas!', 50: '¡Medio siglo!',
-    52: '¡Las semanas del año!', 60: '¡Un minuto completo!', 64: '¡El tablero de ajedrez!',
-    65: '¡Hora de jubilarse!', 72: '¡Tres días de fiesta!', 75: '¡El último de la fila!',
-}
-ANIMO = ['¡Esto se puso bueno!', '¡No se me duerman!', '¡Ojo, mucho ojo!', '¡Ay, qué nervios!', '¡A marcar, familia!',
-         '¡Huele a bingo!', '¿Quién lo tiene?', '¡Vamos, familia!', '¡Revisen ese cartón!', '¡Esto está que arde!',
-         '¡Dedos cruzados!', '¡Que no tiemble la mano!']
-CASI = ['¡Cuidado, alguien está que gana!', '¡Ay, ay, ay! ¡Falta poquito!', '¡A alguien le falta uno!',
-        '¡El premio está cerquita!', '¡Qué tensión, familia!']
+INICIO = '¡Ojo al cartón, que esto se prendió!'
+# Lo único que se dice entre balotas: que alguien está a un número de ganar.
+# Cortas, para que quepan incluso en ritmo rápido.
+CASI = ['¡Cuidado, alguien está que gana!', '¡Ojo, que alguien va a ganar!']
 # Al ganar: esto y enseguida "¡Ganó Freddy!" (o quien sea; ver NOMBRES).
 GANA = {
     'bingo': '¡Bingo, bingo! ¡Felicidades!',
@@ -131,20 +113,15 @@ def nombres():
 
 
 def libreto(voz):
-    """archivo -> (texto, velocidad %, tono Hz)"""
-    todo = {'intro': ('¡Ojo al cartón, que esto se prendió!', 8, 12)}
-    for n in range(1, 76):
-        canto, rapidez, tono = (CANTOS_CLAROS if voz in CLARAS else CANTOS)[n % 3]
-        todo[f'ball-{n}'] = (canto.format(l=LETRAS[(n - 1) // 15], n=en_palabras(n)), rapidez, tono)
-    for n, t in DICHOS.items():
-        todo[f'dicho-{n}'] = (t, 12, 14)
-    for i, t in enumerate(ANIMO, 1):
-        todo[f'animo-{i}'] = (t, 12, 14)
-    for i, t in enumerate(CASI, 1):
-        todo[f'casi-{i}'] = (t, 14, 18)
-    for k, t in GANA.items():
-        todo[f'gana-{k}'] = (t, 8, 18)
-    return todo
+    """Tandas de (archivo, texto) que se graban de una sola toma y luego se cortan."""
+    balotas = [(f'ball-{n}', f'{LETRAS[(n - 1) // 15]}, {en_palabras(n)}.') for n in range(1, 76)]
+    ganadores = [(f'gano-{k}', f'¡Ganó {v}!') for k, v in nombres().items()]
+    sueltas = [('intro', INICIO)] + [(f'casi-{i}', t) for i, t in enumerate(CASI, 1)]
+    sueltas += [(f'gana-{k}', t) for k, t in GANA.items()]
+    especiales = ESPECIALES.get(voz, {})
+    sueltas += [(k, texto) for k, (texto, _) in especiales.items()]
+    balotas = [[x for x in balotas[i:i + 15] if x[0] not in especiales] for i in range(0, 75, 15)]
+    return balotas + [ganadores[i:i + 20] for i in range(0, len(ganadores), 20)] + [[x] for x in sueltas]
 
 
 def onda(mp3):
@@ -166,49 +143,37 @@ def acabar(x, destino, calidad='48k'):
                     '-map_metadata', '-1', '-b:a', calidad, destino], input=x.tobytes(), check=True)
 
 
-async def grabar(voz, clave, guion, turno):
-    destino = os.path.join(SALIDA, voz, f'{clave}.mp3')
-    if os.path.exists(destino):
+async def grabar(voz, tanda, turno):
+    def archivo(clave):
+        return os.path.join(SALIDA, voz, f'{clave}.mp3')
+    tanda = [(k, t) for k, t in tanda if not os.path.exists(archivo(k))]
+    if not tanda:
         return True
-    texto, rapidez, tono = guion
-    async with turno:
-        for intento in range(5):
-            try:
-                partes = edge_tts.Communicate(texto, VOCES[voz], rate=f'{rapidez:+d}%', pitch=f'{tono:+d}Hz').stream()
-                mp3 = b''.join([p['data'] async for p in partes if p['type'] == 'audio'])
-                await asyncio.to_thread(lambda: acabar(onda(mp3), destino))
-                return True
-            except Exception as e:  # el servicio corta la conexión de vez en cuando
-                error = e
-                await asyncio.sleep(1.5 * (intento + 1))
-    print(f'NO se grabó {voz}/{clave}: {error}')
-    return False
-
-
-async def grabar_nombres(voz, claves, turno):
-    """Muchos "¡Ganó X!" en una sola toma, que luego se corta por frases."""
+    ritmo = ESPECIALES.get(voz, {}).get(tanda[0][0], ('', '+0%'))[1]
     async with turno:
         for intento in range(5):
             try:
                 mp3, cortes = b'', []
-                texto = ' '.join(f'¡Ganó {nombres()[k]}!' for k in claves)
-                async for p in edge_tts.Communicate(texto, VOCES[voz], rate='+4%', pitch='+16Hz').stream():
+                async for p in edge_tts.Communicate(' '.join(t for _, t in tanda), VOCES[voz], rate=ritmo).stream():
                     if p['type'] == 'audio':
                         mp3 += p['data']
                     else:
                         cortes.append((p['offset'] / 1e7, p['duration'] / 1e7))
-                if len(cortes) != len(claves):
-                    raise ValueError(f'{len(cortes)} frases y eran {len(claves)}')
                 x = onda(mp3)
-                for i, k in enumerate(claves):
-                    ini = cortes[i][0] - .08
-                    fin = min(cortes[i][0] + cortes[i][1] + .25, cortes[i + 1][0] - .08 if i + 1 < len(cortes) else 1e9)
-                    acabar(x[max(0, int(ini * HZ)):int(min(fin * HZ, len(x)))], os.path.join(SALIDA, voz, f'gano-{k}.mp3'), '32k')
+                if len(tanda) == 1:
+                    cortes = [(0, len(x) / HZ)]  # una frase suelta va entera, aunque tenga varias oraciones
+                if len(cortes) != len(tanda):
+                    raise ValueError(f'{len(cortes)} frases y eran {len(tanda)}')
+                for i, (k, _) in enumerate(tanda):
+                    ini, dura = cortes[i]
+                    fin = min(ini + dura + .25, cortes[i + 1][0] - .08 if i + 1 < len(cortes) else 1e9)
+                    trozo = x[max(0, int((ini - .08) * HZ)):int(min(fin * HZ, len(x)))]
+                    acabar(trozo, archivo(k), '32k' if k.startswith('gano') else '48k')
                 return True
-            except Exception as e:
+            except Exception as e:  # el servicio corta la conexión de vez en cuando
                 error = e
                 await asyncio.sleep(1.5 * (intento + 1))
-    print(f'NO se grabaron {len(claves)} nombres de {voz}: {error}')
+    print(f'NO se grabó {voz} {tanda[0][0]}…{tanda[-1][0]}: {error}')
     return False
 
 
@@ -219,12 +184,7 @@ async def main(voces):
     with open(os.path.join(SALIDA, 'nombres.json'), 'w', encoding='utf8') as f:
         parientes = {como_suena(k) for k in PARIENTES}
         json.dump({'nombres': sorted(set(nombres()) - parientes), 'parientes': sorted(parientes)}, f, separators=(',', ':'))
-    tandas = []
-    for v in voces:
-        faltan = [k for k in nombres() if not os.path.exists(os.path.join(SALIDA, v, f'gano-{k}.mp3'))]
-        tandas += [(v, faltan[i:i + 20]) for i in range(0, len(faltan), 20)]
-    listas = await asyncio.gather(*(grabar(v, k, g, turno) for v in voces for k, g in libreto(v).items()),
-                                  *(grabar_nombres(v, t, turno) for v, t in tandas))
+    listas = await asyncio.gather(*(grabar(v, t, turno) for v in voces for t in libreto(v)))
     print(f'{sum(listas)} de {len(listas)} tomas listas')
     return 0 if all(listas) else 1
 

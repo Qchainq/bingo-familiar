@@ -345,7 +345,7 @@ LINES.push([4, 8, 12, 16, 20]);
 // Modos de juego disponibles
 const GAME_MODES = ['linea', 'doble-linea', 'carton-lleno', 'linea-completa', 'esquinas', 'marco', 'x'];
 // Voces de narración disponibles (cada una en public/audio/<id>/).
-const VOICE_IDS = ['ximena', 'emma', 'andrew', 'salome', 'gonzalo', 'dalia', 'jorge', 'elvira', 'alvaro', 'elena', 'tomas'];
+const VOICE_IDS = ['jorge', 'gonzalo', 'tomas', 'salome', 'dalia', 'elena', 'alvaro', 'elvira'];
 const REACTIONS = ['👏', '🎉', '😂', '😱', '❤️'];
 // Objetivos de cada modo (en orden: se premian uno tras otro)
 const MODE_GOALS = {

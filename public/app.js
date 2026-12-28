@@ -67,19 +67,16 @@ function ballHtml(num) {
 }
 
 // Voces neurales disponibles para narrar las balotas (carpetas en public/audio/<id>/).
-// Las tres primeras son las más expresivas; `npm run voces` las graba (scripts/voces.py).
+// La primera es la que suena si nadie elige; `npm run voces` las graba (scripts/voces.py).
 const VOICES = [
-  { id: 'ximena', name: 'Ximena', desc: 'Muy animada · femenina', flag: '🇪🇸' },
-  { id: 'emma', name: 'Emma', desc: 'Animada · femenina', flag: '✨' },
-  { id: 'andrew', name: 'Andrew', desc: 'Animado · masculina', flag: '✨' },
-  { id: 'salome', name: 'Salomé', desc: 'Colombiana · femenina', flag: '🇨🇴' },
-  { id: 'gonzalo', name: 'Gonzalo', desc: 'Colombiano · masculina', flag: '🇨🇴' },
-  { id: 'dalia', name: 'Dalia', desc: 'Mexicana · femenina', flag: '🇲🇽' },
   { id: 'jorge', name: 'Jorge', desc: 'Mexicano · masculina', flag: '🇲🇽' },
-  { id: 'elvira', name: 'Elvira', desc: 'Española · femenina', flag: '🇪🇸' },
-  { id: 'alvaro', name: 'Álvaro', desc: 'Español · masculina', flag: '🇪🇸' },
-  { id: 'elena', name: 'Elena', desc: 'Argentina · femenina', flag: '🇦🇷' },
+  { id: 'gonzalo', name: 'Gonzalo', desc: 'Colombiano · masculina', flag: '🇨🇴' },
   { id: 'tomas', name: 'Tomás', desc: 'Argentino · masculina', flag: '🇦🇷' },
+  { id: 'salome', name: 'Salomé', desc: 'Colombiana · femenina', flag: '🇨🇴' },
+  { id: 'dalia', name: 'Dalia', desc: 'Mexicana · femenina', flag: '🇲🇽' },
+  { id: 'elena', name: 'Elena', desc: 'Argentina · femenina', flag: '🇦🇷' },
+  { id: 'alvaro', name: 'Álvaro', desc: 'Español · masculina', flag: '🇪🇸' },
+  { id: 'elvira', name: 'Elvira', desc: 'Española · femenina', flag: '🇪🇸' },
 ];
 function voiceMeta(id) { return VOICES.find((v) => v.id === id) || VOICES[0]; }
 function voiceDir() {
@@ -284,7 +281,7 @@ function buzz(pattern) {
   try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* nada */ }
 }
 
-const LETTER_SPOKEN = { B: 'be', I: 'i', N: 'ene', G: 'ge', O: 'o' };
+const LETTER_SPOKEN = { B: 'bé', I: 'i', N: 'ene', G: 'ge', O: 'o' };
 
 // Números del 1 al 99 en palabras (para que la voz diga "ene, treinta" y no fechas).
 const UNITS = ['', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve',
@@ -472,57 +469,37 @@ function playVoiceFile(key, opts = {}) {
   playVoiceViaCtx(src, { ...opts, onFail: () => playVoiceViaElement(src, opts) });
 }
 
-// --- Frases divertidas entre balota y balota (las graba scripts/voces.py) ---
-const DICHOS = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18, 20, 22, 24, 25, 28, 29, 30, 31, 33, 40, 44, 50, 52, 60, 64, 65, 72, 75]);
-const PHRASES = { animo: 12, casi: 5 };
-const phraseBags = {};
-const banter = {
-  on: true,
+// --- Qué se dice y cuándo ---
+// Cada balota es solo su letra y su número ("Ene, treinta"). Lo único que se dice
+// entre balotas es que alguien está por ganar (casi-1, casi-2: scripts/voces.py).
+const singing = {
   number: false, // ¿se está diciendo el número?
   next: null, // lo que espera a que termine el número (un premio)
   almost: false, // a alguien le falta 1 y aún no se ha dicho
-  rested: true, // la balota anterior fue sin frase
+  almostClip: 1, // cuál de los dos avisos toca
   until: 0, // cuándo suena la próxima balota (0 = se sacan a mano)
 };
-try { banter.on = localStorage.getItem('bingoFrases') !== '0'; } catch (e) { /* sin almacenamiento */ }
 
-// Sin repetir ninguna hasta haberlas dicho todas.
-function nextPhrase(kind) {
-  if (!phraseBags[kind] || !phraseBags[kind].length) {
-    phraseBags[kind] = Array.from({ length: PHRASES[kind] }, (_, i) => i + 1).sort(() => Math.random() - 0.5);
-  }
-  return `${kind}-${phraseBags[kind].pop()}`;
-}
-
-function sayPhrase(key) {
-  playVoiceFile(key, {
+function sayAlmost() {
+  singing.almost = false;
+  singing.almostClip = 3 - singing.almostClip;
+  playVoiceFile(`casi-${singing.almostClip}`, {
     fits: (secs) => {
-      const ok = !banter.until || Date.now() + secs * 1000 + 400 < banter.until; // con un respiro
-      if (!ok && key.startsWith('casi')) banter.almost = true; // se intenta tras la próxima balota
+      const ok = !singing.until || Date.now() + secs * 1000 + 200 < singing.until;
+      if (!ok) singing.almost = true; // no cabe antes de la próxima balota: se dice tras ella
       return ok;
     },
   });
 }
 
-// Terminó de decirse el número: el premio, el "falta uno" o, de vez en cuando, un chiste.
-function afterNumber(num) {
-  banter.number = false;
-  if (banter.next) {
-    const say = banter.next;
-    banter.next = null;
-    return say();
-  }
-  if (!banter.on) return undefined;
-  if (banter.almost) {
-    banter.almost = false;
-    banter.rested = false;
-    return sayPhrase(nextPhrase('casi'));
-  }
-  const joke = !banter.rested ? null
-    : DICHOS.has(num) && Math.random() < 0.75 ? `dicho-${num}`
-      : Math.random() < 0.3 ? nextPhrase('animo') : null;
-  banter.rested = !joke;
-  return joke ? sayPhrase(joke) : undefined;
+// Terminó de decirse el número: sigue el premio o el aviso, si hay.
+function afterNumber() {
+  singing.number = false;
+  if (singing.next) {
+    const say = singing.next;
+    singing.next = null;
+    say();
+  } else if (singing.almost) sayAlmost();
 }
 
 function announceBall(ball, onStart) {
@@ -532,20 +509,19 @@ function announceBall(ball, onStart) {
   const fallback = () => {
     if (fellBack) return;
     fellBack = true;
-    afterNumber(0);
+    afterNumber();
     speakBall(ball.letter, ball.num, start);
   };
-  banter.number = true;
-  banter.next = null;
-  playVoiceFile(`ball-${ball.num}`, { onStart: start, onFail: fallback, onEnd: () => afterNumber(ball.num) });
+  singing.number = true;
+  singing.next = null;
+  playVoiceFile(`ball-${ball.num}`, { onStart: start, onFail: fallback, onEnd: afterNumber });
   setTimeout(start, 1600);
 }
 
 // A alguien le falta un número: se dice ya si nadie está hablando; si no, tras la próxima balota.
 function announceAlmost() {
-  if (!banter.on) return;
-  banter.almost = true;
-  if (!banter.number && !banter.until && !state.spinning && !currentVoiceSource) afterNumber(0);
+  singing.almost = true;
+  if (!singing.number && !singing.until && !state.spinning && !currentVoiceSource) afterNumber();
 }
 
 // --- "¡Bingo, bingo! ¡Felicidades! ¡Ganó Freddy!" ---
@@ -589,50 +565,43 @@ function sayInOrder([step, ...rest]) {
 
 // El premio se canta apenas termina el número, sin cortarlo.
 function announceWin(goal, winners) {
-  banter.almost = false;
+  singing.almost = false;
   const goals = MODE_GOALS_CLIENT[modeOf(state.room).id];
   const opening = winners.length > 1 ? { clip: 'gana-empate', text: '¡Hubo empate! ¡Felicidades!' }
     : goal === goals[goals.length - 1] ? { clip: 'gana-bingo', text: '¡Bingo, bingo! ¡Felicidades!' }
       : { clip: 'gana-linea', text: '¡Línea, línea! ¡Felicidades!' };
   const say = () => sayInOrder([opening, ...winners.map((n) => ({ clip: winnerClip(n), text: `¡Ganó ${n}!` }))]);
-  if (!banter.number) return void setTimeout(say, 500); // que se oiga primero la fanfarria
-  banter.next = say;
-  setTimeout(() => { if (banter.next === say) afterNumber(0); }, 3000); // por si el audio nunca avisa que terminó
+  if (!singing.number) return void setTimeout(say, 500); // que se oiga primero la fanfarria
+  singing.next = say;
+  setTimeout(() => { if (singing.next === say) afterNumber(); }, 3000); // por si el audio nunca avisa que terminó
 }
 
 // Al empezar: la frase de apertura, y se van bajando las grabaciones para que nada se demore.
 function announceStart() {
-  Object.assign(banter, { number: false, next: null, almost: false, rested: true, until: 0 });
-  if (banter.on) setTimeout(() => { if (!state.lastBallSeq) playVoiceFile('intro'); }, 400);
+  Object.assign(singing, { number: false, next: null, almost: false, until: 0 });
+  setTimeout(() => { if (!state.lastBallSeq) playVoiceFile('intro'); }, 400);
   prefetchVoice();
 }
 
 async function prefetchVoice() {
   const dir = voiceDir();
-  const range = (kind, n) => Array.from({ length: n }, (_, i) => `${kind}-${i + 1}`);
   try {
     const list = await (await fetch('audio/nombres.json')).json();
     recorded.names = new Set(list.nombres);
     recorded.kin = new Set(list.parientes);
   } catch (e) { /* sin la lista, los nombres los dice el dispositivo */ }
   const winners = state.room.players.map((p) => winnerClip(p.name)).filter(Boolean);
-  const keys = ['gana-bingo', 'gana-linea', 'gana-empate', ...winners, ...range('ball', 75)];
-  if (banter.on) keys.push(...range('casi', PHRASES.casi), ...range('animo', PHRASES.animo), ...[...DICHOS].map((n) => `dicho-${n}`));
-  for (const key of keys) {
+  const balls = Array.from({ length: 75 }, (_, i) => `ball-${i + 1}`);
+  for (const key of ['casi-1', 'casi-2', 'gana-bingo', 'gana-linea', 'gana-empate', ...winners, ...balls]) {
     if (voiceDir() !== dir || !state.isHost) return;
     try { await fetchVoice(`audio/${dir}/${key}.mp3`); } catch (e) { return; }
   }
 }
 
-// Escuchar la voz elegida (al seleccionarla en la sala o con "Probar"): un número y su chiste.
+// Escuchar la voz elegida (al seleccionarla en la sala o con "Probar"): una balota cualquiera.
 function previewVoice() {
-  const options = [...DICHOS];
-  const num = options[Math.floor(Math.random() * options.length)];
-  banter.until = 0;
-  playVoiceFile(`ball-${num}`, {
-    onFail: () => toast('No se pudo reproducir la voz.'),
-    onEnd: () => { if (banter.on) sayPhrase(`dicho-${num}`); },
-  });
+  singing.until = 0;
+  playVoiceFile(`ball-${1 + Math.floor(Math.random() * 75)}`, { onFail: () => toast('No se pudo reproducir la voz.') });
 }
 
 // Animación de "tómbola": la balota gira mostrando números al azar y luego se revela.
@@ -1380,7 +1349,7 @@ socket.on('ballDrawn', (data) => {
   $('winOverlay').classList.add('hidden');
   hideStartCard();
   // La voz suena cuando la balota deja de girar, y lo mismo hará la siguiente.
-  banter.until = data.nextIn ? Date.now() + data.nextIn + SPIN_MS : 0;
+  singing.until = data.nextIn ? Date.now() + data.nextIn + SPIN_MS : 0;
   startBallSpin(data.ball, data.ballSeq);
 });
 
@@ -1469,7 +1438,7 @@ $('btnCreate').addEventListener('click', () => {
   let savedVoice = VOICES[0].id;
   let savedCards = 1; // cartones por persona: los de la última sala que creó
   try {
-    savedVoice = localStorage.getItem('bingoVoz') || savedVoice;
+    savedVoice = localStorage.getItem('bingoCantor') || savedVoice;
     savedCards = Number(localStorage.getItem('bingoCards') || 1);
   } catch (e) { /* nada */ }
   socket.emit('createRoom', { name, play: createRole, voice: savedVoice, cards: savedCards }, (resp) => {
@@ -1649,20 +1618,12 @@ $('voiceSelect').addEventListener('click', (e) => {
   if (!btn) return;
   socket.emit('setVoice', { voice: btn.dataset.voice }, (resp) => {
     if (!resp.ok) return toast(resp.error);
-    try { localStorage.setItem('bingoVoz', btn.dataset.voice); } catch (err) { /* nada */ }
+    try { localStorage.setItem('bingoCantor', btn.dataset.voice); } catch (err) { /* nada */ }
     previewVoice(); // que el cantor escuche cómo suena la voz elegida
   });
 });
 
 $('btnVoiceTest').addEventListener('click', previewVoice);
-
-$('btnPhrases').addEventListener('click', () => {
-  banter.on = !banter.on;
-  try { localStorage.setItem('bingoFrases', banter.on ? '1' : '0'); } catch (err) { /* nada */ }
-  renderPhrases();
-});
-function renderPhrases() { $('btnPhrases').setAttribute('aria-checked', String(banter.on)); }
-renderPhrases();
 
 $('btnDraw').addEventListener('click', () => {
   // Evita que un doble clic sortee dos balotas y se pierda la voz/animación de la primera.
