@@ -139,6 +139,14 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .swap-cards { display: flex; margin: 4px auto 0; }
 .swap-cards.hidden { display: none; }
 
+/* Qué suena en este dispositivo */
+.sound-select { margin-top: 12px; }
+.sound-select button { padding: 4px 6px; font-size: 15px; line-height: 1.15; }
+.sound-note { min-height: 2.8em; margin-top: 8px; } /* dos líneas: al cambiar no salta lo de abajo */
+#voiceBox { margin-top: 10px; padding-top: 6px; border-top: 1.5px solid var(--line); }
+/* Video que mantiene la pantalla encendida (app.js): existe, pero no se ve */
+.awake-video { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: .01; pointer-events: none; }
+
 /* La balota: esfera de color con el disco blanco del número */
 .ball {
   --c: #8d86ab;
@@ -255,7 +263,7 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 #cardsBox, #hostOnlyNote { order: 1; }
 .lobby-col:nth-child(2) > .panel { order: 2; }
 #modeBox { order: 3; }
-#voiceBox { order: 4; }
+#soundBox { order: 4; }
 .invite { order: 5; }
 .is-host .invite { order: 0; }
 .is-host #cardsBox, .is-host #hostOnlyNote { order: 2; }
@@ -302,6 +310,7 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .mini-cards:has(> :only-child) { grid-template-columns: minmax(0, 210px); }
 .mini-card { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; background: var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1.5px var(--line); }
 .mini-card > * { display: grid; place-items: center; aspect-ratio: 1.1; font-size: 14px; font-weight: 800; background: #fff; }
+.mini-card .win { background: var(--cta); color: #fff; }
 .mini-card b { aspect-ratio: 1.5; color: #fff; font-weight: 900; font-size: 13px; }
 .mini-card .b { background: var(--B); } .mini-card .i { background: var(--I); } .mini-card .n { background: var(--N); }
 .mini-card .g { background: var(--G); } .mini-card .o { background: var(--O); }
@@ -392,7 +401,7 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .progress-fill { height: 100%; width: 0; border-radius: 4px; background: var(--sun); transition: width .3s ease; }
 
 .winner-strip { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; flex: none; }
-.win-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 99px; background: var(--sun); color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.win-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 5px 12px; border-radius: 99px; background: var(--sun); color: var(--ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
 .win-chip .ico { width: 16px; height: 16px; }
 .win-chip strong { font-weight: 900; }
 @media (max-width: 599px) { .win-chip { font-size: 13px; padding: 4px 10px; } .win-chip .ico { display: none; } }
@@ -486,16 +495,21 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .react-bar button { min-height: 50px; border-radius: 15px; background: var(--night-2); box-shadow: inset 0 0 0 1px var(--edge); font-size: 26px; line-height: 1; transition: transform .12s cubic-bezier(.2, 1.6, .5, 1); }
 .react-bar button:active { transform: scale(1.25) translateY(-4px); }
 .is-host .game-bar:not(.react-open):not(.finished) .react-bar { display: none; }
+/* Salen solas: "Pausa" ocupa el sitio de "Sacar balota", que no hace falta */
+.game-bar.auto #btnDraw { display: none; }
+.game-bar.auto .btn-auto { grid-column: span 2; }
+#btnNext { order: 5; }
+.game-bar:not(.finished) #btnNext { display: none; }
+.is-host .game-bar.finished :is(#btnNext, .btn-soft) { grid-column: span 2; }
 .game-bar .btn-soft { order: 6; background: var(--night-3); color: #fff; box-shadow: inset 0 0 0 1px var(--edge); }
 .bar-more { order: 5; }
 .bar-more .seg button { background: var(--night-2); color: #fff; box-shadow: inset 0 0 0 1px var(--edge); font-size: 15px; }
 .bar-more .seg button.active { background: var(--I); }
 .game-bar:not(.more-open) .bar-more, .game-bar:not(.more-open):not(.finished) .btn-soft { display: none; }
 .game-bar.finished :is(#btnDraw, #btnAuto, #btnMore, #btnReact, .bar-more) { display: none; }
-.game-bar.finished .btn-soft { background: var(--cta); }
 .game-bar .btn-auto .long { display: none; }
 .kbd-hint { display: none; }
-#view-game:not(.is-host) :is(#btnDraw, #btnAuto, #btnMore, #btnReact, .bar-more, #btnReset, .kbd-hint) { display: none; }
+#view-game:not(.is-host) :is(#btnDraw, #btnAuto, #btnMore, #btnReact, .bar-more, #btnNext, #btnReset, .kbd-hint) { display: none; }
 
 .info-panel { display: none; }
 .info-players { list-style: none; margin-top: 6px; }
@@ -525,12 +539,47 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .sheet { align-items: flex-end; padding: 0; }
 .sheet .overlay-card { max-width: 560px; border-radius: 24px 24px 0 0; padding: 16px 16px calc(16px + var(--bottom)); }
 
-.win-card { text-align: center; padding-top: 28px; background: linear-gradient(var(--sun) 10px, var(--paper) 10px); overflow: hidden auto; }
+/* Los botones quedan siempre a la vista: si no cabe, se desplaza solo lo de arriba */
+.win-card { display: flex; flex-direction: column; text-align: center; padding-top: 10px; background: linear-gradient(var(--sun) 10px, var(--paper) 10px); overflow: hidden; }
+.win-body { flex: 1 1 auto; min-height: 0; padding-top: 18px; overflow: hidden auto; overscroll-behavior: contain; }
 .win-cup { width: 76px; height: 76px; stroke-width: 1.6; color: #e79a00; }
 .win-title { font-size: 25px; font-weight: 900; color: var(--cta); margin-top: 4px; }
 .win-name { font-size: 36px; font-weight: 900; line-height: 1.1; margin: 6px 0; overflow-wrap: anywhere; }
 .win-text { font-size: 17px; color: var(--ink-2); }
 .win-stats { font-size: 15px; font-weight: 700; color: var(--ink-2); margin: 6px 0 18px; font-variant-numeric: tabular-nums; }
+
+/* Con el cartón ganador a la vista, la copa cede el sitio */
+.with-card .win-cup { display: none; }
+.with-card .win-stats { margin-bottom: 14px; }
+.win-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.win-cards figure { width: min(210px, 30vh); margin-top: 12px; }
+.win-cards figure:not(:only-child) { width: calc(50% - 5px); max-width: 170px; }
+.win-cards figcaption { margin-top: 5px; font-size: 14px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.win-wait { flex: none; margin-bottom: 10px; font-size: 15px; color: var(--ink-2); overflow-wrap: anywhere; }
+.win-actions { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.win-actions .btn { padding-inline: 8px; }
+.win-actions .btn-primary { grid-column: 1 / -1; }
+.win-actions .btn-soft { min-height: 48px; font-size: 16px; }
+
+@media (max-height: 660px) {
+  .win-body { padding-top: 12px; }
+  .with-card .win-name, #winOverlay.mine.with-card .win-name { font-size: 28px; margin: 2px 0; }
+  .with-card .win-stats { margin-bottom: 10px; }
+  .with-card .win-actions .btn-primary { min-height: 50px; }
+}
+@media (max-height: 600px) { .win-cards figure { width: 148px; } }
+/* Celular acostado: el cartón a un lado y el texto al otro */
+@media (max-width: 999px) and (max-height: 520px) and (orientation: landscape) {
+  .with-card .win-card { max-width: 660px; }
+  .with-card .win-body { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 20px; align-content: center; }
+  .with-card .win-body > * { grid-column: 2; }
+  .with-card .win-cards { grid-area: 1 / 1 / span 7; align-self: center; max-width: 330px; }
+  .win-cards figure { width: 190px; margin-top: 4px; }
+  .win-cards figure:not(:only-child) { width: 158px; }
+  .with-card .win-actions { margin-top: 10px; }
+  .is-host-win .win-actions { grid-template-columns: 1.4fr 1fr 1fr; }
+  .is-host-win .win-actions .btn-primary { grid-column: auto; }
+}
 
 .win-board { margin: -8px 0 18px; padding: 8px 12px; border-radius: 12px; background: #fff3d1; font-size: 15px; font-weight: 800; }
 /* Para quien ganó, una tarjeta de fiesta */
@@ -678,10 +727,11 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
   .cards-area:is([data-n="3"], [data-n="4"])[data-view="one"] { grid-template-columns: minmax(0, 440px); --stack: 1; --head: 34px; --cell-max: 92px; }
   .cards-area:is([data-n="3"], [data-n="4"])[data-view="one"] .bingo-card:not(.current) { display: none; }
 }
-@media (max-width: 379px) { .is-host .game-bar { gap: 6px; grid-template-columns: minmax(0, 1fr) auto 46px 46px; } .game-bar > .btn { font-size: 16px; padding-inline: 10px; } }
+@media (max-width: 379px) { #view-game .code-chip .ico { display: none; } .is-host .game-bar { gap: 6px; grid-template-columns: minmax(0, 1fr) auto 46px 46px; } .game-bar > .btn { font-size: 16px; padding-inline: 10px; } }
 @media (max-width: 599px) { #view-game .fullscreen-btn, #btnDraw .ico { display: none; } }
 @media (max-width: 359px) {
   .game-bar > .btn { font-size: 14px; padding-inline: 8px; gap: 6px; }
+  #view-game .code-chip small { display: none; }
   .recent-balls .ball:nth-child(n+5) { display: none; }
   .card-tabs:not(.hidden), .card-thumbs { gap: 4px; }
   .thumb-map { grid-template-columns: repeat(5, 4px); margin-right: 20px; }
@@ -706,6 +756,8 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
     grid-template: "top main" auto "dock main" auto "strip main" auto "bar main" minmax(0, 1fr) / 288px minmax(0, 1fr);
   }
   #view-game .icon-btn { width: 40px; }
+  #view-game .code-chip :is(small, .ico) { display: none; }
+  .sound-note { min-height: 0; }
   #view-game .fullscreen-btn { display: none; }
   .is-host .game-bar { grid-template-columns: 1fr 1fr; }
   .recent-balls .ball:nth-child(n+4) { display: none; }
@@ -783,6 +835,7 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
   .game-main { grid-area: main; }
   .game-bar { grid-area: bar; align-content: start; }
   .is-host .game-bar { grid-template-columns: minmax(0, 1fr); }
+  .game-bar.auto .btn-auto, .is-host .game-bar.finished :is(#btnNext, .btn-soft) { grid-column: auto; }
   #btnMore, #btnReact { display: none; }
   .is-host .game-bar:not(.react-open):not(.finished) .react-bar { display: grid; }
   .game-bar:not(.more-open) .bar-more, .game-bar:not(.more-open):not(.finished) .btn-soft { display: block; }

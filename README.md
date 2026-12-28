@@ -8,7 +8,7 @@ Hay **dos formas de usarlo**:
 
 | | 🌍 En línea (Render) | 🏠 En red local (esta Mac) |
 |---|---|---|
-| Dirección | **https://bingo-familiar-co.onrender.com** | http://localhost:3000 · http://Bingo.local:3000 |
+| Dirección | **https://bingo-familiar-co.onrender.com** | http://localhost:3000 en la Mac · http://<IP de la Mac>:3000 en los demás |
 | Depende de | la nube (siempre disponible) | que esta Mac esté encendida |
 | Requisitos | internet | misma red Wi‑Fi |
 | Nota | plan gratuito: se duerme tras 15 min sin uso (despierta en ≈1 min) | autoarranque al iniciar sesión |
@@ -27,7 +27,7 @@ Abre **https://bingo-familiar-co.onrender.com** en el PC del cantor y en los cel
 
 ### 🏷️ ¿Qué versión está publicada?
 
-En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.3.0 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
+En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.6.0 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
 
 - **Comprobar un despliegue:** el código del commit debe ser el mismo del último commit en GitHub (`git log -1 --format=%h`). Si no coincide, falta el *Manual Deploy* o todavía no termina.
 - Si un dispositivo tiene abierta una versión anterior, ahí mismo dice **"Hay una versión nueva. Toca para actualizar."**
@@ -38,8 +38,8 @@ En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.3.0 · 94b5c
 ## 🏠 En red local (sin internet)
 
 - La **Mac servidor** (esta computadora) ejecuta el juego; los demás se conectan por la misma Wi‑Fi.
-- Direcciones al arrancar: `http://localhost:3000`, `http://Bingo.local:3000` (Bonjour, iPhone/Mac) y `http://<IP-LAN>:3000`.
-- En la pantalla del anfitrión hay un **código QR** para entrar sin escribir nada.
+- Direcciones al arrancar: `http://localhost:3000`, `http://<IP-LAN>:3000` (sirve en todos) y `http://Bingo.local:3000` (Bonjour: iPhone y Mac; muchos Android no la entienden).
+- En la pantalla del cantor hay un **código QR** para entrar sin escribir nada. Lleva la dirección con números, la que entienden todos los celulares.
 - **Autoarranque** (`~/Library/LaunchAgents/`):
   - `com.bingofamiliar.server.plist` → lanza `node server.js` al iniciar sesión y lo reinicia si se cae.
   - `com.bingofamiliar.awake.plist` → ejecuta `caffeinate -i` para que la Mac no se duerma.
@@ -70,18 +70,18 @@ npm test         # compila y corre las pruebas automáticas
    Aparece un **código de 4 caracteres** (ej. `F4K7`).
 2. **Unirse** — Los demás escriben su nombre y el código (o entran por el **QR** / enlace `?room=CODIGO`). Si el celular tenía guardada otra sala, manda la del enlace y aparece un botón para volver a la anterior.
 3. **Cartones por persona** — El cantor toca **1, 2, 3 o 4** y a todos les llega esa misma cantidad, cada quien con números distintos; quien entra después también la recibe. Así todos tienen la misma posibilidad de ganar. Con **Libre**, cada jugador elige cuántos lleva. Cada quien ve los suyos en la sala (**"Ver mis cartones"**) y puede **cambiarlos por otros**.
-4. **Elegir modo y voz (el cantor)** — En la sala.
+4. **Elegir modo y voz (el cantor)** — En la sala. Ahí mismo cada quien escoge el **sonido de su dispositivo**: voz, solo efectos o silencio.
 5. **Comenzar** — *"Comenzar el juego"*. A todos les sale un momento la tarjeta **¡A jugar!** con el dibujo de lo que hay que completar. Abajo se ve cuántos están listos (y, en modo Libre, quién falta por elegir); el cantor puede **quitar** a quien ya no esté con la **✕** de su nombre.
 6. **Sacar balotas** — Salen solas: la primera, 2 segundos después de *"Comenzar el juego"*. El cantor no tiene que tocar nada.
    - **Ritmo:** Lento / Normal / Rápido (en el celular, en el botón de ajustes).
-   - **Pasar a manual:** *"Pausa"*, y luego *"Sacar balota"* (o barra espaciadora) para cada una. *"Auto"* las vuelve a soltar solas.
+   - **Pasar a manual:** *"Pausa"*; entonces aparece *"Sacar balota"* (o barra espaciadora) para cada una. *"Auto"* las vuelve a soltar solas.
    - El automático hace una pausa de 8 segundos tras un premio intermedio, y se detiene solo al completar el objetivo final o si no queda nadie conectado.
-   - Todos ven la balota girar y luego revelarse; **la voz solo suena en el dispositivo del cantor**.
-7. **Marcar** — Toca los números que ya salieron: se resaltan en amarillo hasta que los marcas. Un doble toque sin querer no borra la marca; para quitarla, vuelve a tocar.
+   - Todos ven la balota girar y luego revelarse; de entrada, **la voz solo suena en el dispositivo del cantor**. Quien juega desde otra casa la prende en el suyo con el botón del **parlante**.
+7. **Marcar** — Toca los números que ya salieron: se resaltan en amarillo hasta que los marcas. La marca se ve al instante; si en ese momento no hay conexión, se guarda y se envía al volver. Un doble toque sin querer no borra la marca; para quitarla, vuelve a tocar.
    - **Con 2 cartones** en el celular se ven los dos. **Con 3 o 4** se ve uno en grande y todos en miniatura arriba: la miniatura se ilumina si a ese cartón le falta marcar un número, y se toca para cambiar (nunca cambia sola al salir una balota). **"Ver todos"** los pone juntos, y se recuerda en ese celular.
    - Arriba dice cuánto falta para el premio (*"Línea: te faltan 2"*). Cuando falta uno, avisa cuál (*"¡Solo te falta el 33!"*), lo señala en el cartón y a los demás les sale *"🔥 ¡A Ana le falta 1!"*.
-8. **¡Premio!** — Se detecta solo al marcar: tarjeta con el premio y el ganador, fanfarria, confeti y la voz. A quien gana le dice **¡Ganaste!** y a los demás, quién ganó. La tarjeta se quita sola con la siguiente balota. Los premios se suman en un **marcador** (🏆) que sigue en la sala de una ronda a otra.
-9. **Nueva ronda** — Con los **mismos cartones** o con **cartones nuevos** (en modo Libre, cada quien vuelve a elegir).
+8. **¡Premio!** — Se detecta solo al marcar: tarjeta con el premio, el ganador y **su cartón, con los números con los que ganó**, para que todos lo revisen; fanfarria, confeti y la voz. A quien gana le dice **¡Ganaste!** y a los demás, quién ganó. La tarjeta se quita sola con la siguiente balota y se vuelve a abrir tocando el nombre del ganador, arriba del cartón. Los premios se suman en un **marcador** (🏆) que sigue en la sala de una ronda a otra.
+9. **Otra ronda** — Un toque en *"Otra ronda"* y empieza de una vez, con los mismos cartones. *"Cartones nuevos"* reparte otros números, la misma cantidad que llevaba cada quien. Para cambiar el modo, la voz o cuántos cartones: *"Opciones" → "Volver a la sala"*. A mitad de partida está en el botón de ajustes, *"Nueva ronda"*.
 
 ### Empates
 
@@ -93,7 +93,7 @@ Si varias personas completan la jugada **con la misma balota, comparten el premi
 |---|---|
 | 🎤 **Cantor** | Crea la sala, elige modo y voz, saca las balotas, reinicia la ronda. Puede **dirigir y jugar** o **solo dirigir**. |
 | 🎫 **Jugador** | Recibe sus cartones (o los elige, en modo Libre) y marca los números. |
-| 👀 **Espectador** | Entra con el código cuando la partida ya empezó. Ve la partida en vivo (balota actual, tablero con los 75 números, chat, ganador) pero no marca ni reclama. En la siguiente ronda (al volver al lobby) recibe la misma cantidad de cartones que los demás (o los elige, en modo Libre) y pasa a jugar. |
+| 👀 **Espectador** | Entra con el código cuando la partida ya empezó. Ve la partida en vivo (balota actual, tablero con los 75 números, chat, ganador) pero no marca ni reclama. En la siguiente ronda recibe la misma cantidad de cartones que los demás (o los elige, en modo Libre) y pasa a jugar. |
 
 ### Modos
 
@@ -136,13 +136,13 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
   - Cada balota, solo su letra y su número: *"I, dieciséis"*, *"Ene, treinta"*.
   - Al empezar: *"¡Ojo al cartón, que esto se prendió!"*.
   - Cuando a alguien le falta uno: *"¡Cuidado, alguien está que gana!"* o *"¡Ojo, que alguien va a ganar!"*. Es lo único que se dice entre balotas, y espera si no cabe antes de la próxima.
-  - Al ganar: *"¡Bingo, bingo! ¡Felicidades! ¡Ganó Freddy!"*, con el nombre de quien ganó. (En *Línea + Cartón lleno*, el primer premio dice *"¡Línea, línea!"*.) Hay unos 400 nombres y parentescos grabados; si el nombre no está, o si dos jugadores se llaman igual, lo dice la voz del dispositivo.
+  - Al ganar: *"¡Bingo, bingo! ¡Felicidades! ¡Ganó Freddy!"*, con el nombre de quien ganó. (En *Línea + Cartón lleno*, el primer premio dice *"¡Línea, línea!"*.) Hay unos 400 nombres y parentescos grabados; si el nombre no está, o si dos jugadores se llaman igual, lo dice la voz del dispositivo (se busca una del mismo género y, si hay, latina).
   - Un premio espera a que termine el número.
 - Audios en `public/audio/<voz>/`: `intro`, `ball-1…75`, `casi-1`, `casi-2`, `gana-…` y `gano-<nombre>` (488 por voz). `nombres.json` es la lista de nombres.
 - **Cambiar frases o agregar nombres de la familia:** se editan en `scripts/voces.py` (`NOMBRES`) y se graban con `npm run voces` (necesita internet, [uv](https://docs.astral.sh/uv/) y ffmpeg). Para rehacer una grabación, borra antes su archivo.
 - Se reproducen con **Web Audio API** (el mismo AudioContext del pitido: funciona en iPhone aunque no toques la pantalla) con respaldo `<audio>` y, por último, la voz del sistema (`speechSynthesis`).
-- **Solo suena en el dispositivo del cantor**; los celulares de los jugadores no hablan.
-- Durante la partida la app pide **Wake Lock** en todos los dispositivos para que la pantalla no se apague.
+- **De entrada solo suena en el dispositivo del cantor.** En cada dispositivo se escoge *Voz*, *Solo efectos* o *Silencio* (en la sala o con el parlante, durante la partida), y se recuerda. Si están juntos conviene que cante uno solo.
+- Durante la partida la app mantiene **la pantalla encendida** en todos los dispositivos: con *Wake Lock* donde hay HTTPS y, por la Wi‑Fi de casa (sin HTTPS, donde el navegador no lo ofrece), con un video diminuto y sin sonido (`public/audio/despierta.mp4`).
 
 ---
 
@@ -155,10 +155,10 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - 🔔 **Avisos**: *"X se desconectó"*, *"X volvió"*, *"X salió"*, *"🎤 Ahora dirige: X"*.
 - ⏱ **Estadísticas de ronda**: cronómetro en vivo y, al ganar, *"2:30 · 38 balotas"*.
 - 👀 **Espectadores** (ver arriba).
-- 🚪 **Salir** desde cualquier pantalla (botón en el lobby y en la barra del juego).
+- 🚪 **Salir** desde cualquier pantalla (botón en el lobby y en la barra del juego); siempre pregunta antes.
 - ✕ **Quitar jugadores** desde el lobby (solo el cantor; pide confirmación).
-- 🔁 **Reconexión**: si el móvil se bloquea y vuelve, se reincorpora con sus cartones y marcas.
-- 👑 **Cantor**: si se desconecta, el rol pasa temporalmente a otro; **cuando el creador vuelve, recupera el rol**. Si el creador sale con 🚪, el rol queda para el nuevo cantor.
+- 🔁 **Reconexión**: si el móvil se bloquea y vuelve, se reincorpora con sus cartones y marcas. Si se cayeron todos (p. ej. la Wi‑Fi), al volver alguien las balotas siguen saliendo solas.
+- 👑 **Cantor**: si se desconecta se le esperan 20 segundos (recargar la página no le quita el mando); si no vuelve, el rol pasa temporalmente a otro; **cuando el creador vuelve, recupera el rol**. Si el creador sale con 🚪, el rol queda para el nuevo cantor.
 - ⏳ **Si la sala se pierde** (p. ej. reinicio de Render), la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
 - ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = pausa / automático · `Esc` = cerrar modales/chat.
 - 📱 **PWA**: `manifest.webmanifest` + iconos 192/512 + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
@@ -171,13 +171,13 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 
 **La primera visita en línea tarda ~1 min** — Es el plan gratuito de Render despertando tras 15 min sin uso. Durante el juego no se duerme. Si quieres evitarlo: un ping periódico (p. ej. GitHub Actions o cron-job.org cada 10 min) consume casi las 750 h/mes de instancia.
 
-**La voz no suena en el móvil del cantor** — Toca una vez la pantalla (desbloquea el audio); en iPhone desactiva el modo silencio. La voz ya se reproduce por el AudioContext del pitido. Durante la partida la app pide Wake Lock para que la pantalla no se apague sola.
+**La voz no suena en el móvil del cantor** — Toca una vez la pantalla (desbloquea el audio); en iPhone desactiva el modo silencio. Revisa también el botón del parlante: debe estar en *Voz*.
 
 **Se me bloqueó el teléfono y me sacó del juego** — Quedas como *"desconectado"*; al volver te reincorporas automáticamente con cartones y marcas. Si eras el creador de la sala, recuperas el rol de cantor.
 
-**Se cayó el cantor** — El rol pasa al siguiente jugador conectado (no a un espectador, salvo que no quede nadie más). El creador lo recupera al reconectar.
+**Se cayó el cantor** — Se le esperan 20 segundos y, si no vuelve, el rol pasa al siguiente jugador conectado (no a un espectador, salvo que no quede nadie más). El creador lo recupera al reconectar.
 
-**Entré con el código y la partida ya había empezado** — Entras como **espectador**. Espera a que el cantor reinicie la ronda: en el lobby recibes tus cartones (o los eliges, en modo Libre) y juegas.
+**Entré con el código y la partida ya había empezado** — Entras como **espectador**. En la próxima ronda recibes tus cartones (o los eliges, en modo Libre) y juegas.
 
 **Quiero jugar con gente de otra casa** — Usa el enlace en línea: **https://bingo-familiar-co.onrender.com** (no hace falta Wi‑Fi común ni Tailscale).
 
@@ -207,6 +207,7 @@ public/index.html         Interfaz (HTML; el CSS se incrusta al servirla)
 public/style.css          Estilos (+ style.min.css)
 public/app.js             Lógica del cliente (+ app.min.js)
 public/audio/<voz>/       488 grabaciones por voz, 8 voces
+public/audio/despierta.mp4  Video sin sonido que mantiene la pantalla encendida sin HTTPS
 public/vendor/            socket.io.min.js · qrcode.min.js
 public/manifest.webmanifest, sw.js, icon-192.png, icon-512.png, favicon.svg, favicon.ico, apple-touch-icon.png
 scripts/build-br.js       Genera los .br (Brotli) al hacer npm run build
@@ -227,7 +228,7 @@ package.json              Versión, dependencias y scripts (start, build, test)
 
 ### Pruebas
 
-`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, voces y la versión. Tarda unos 20 segundos. Conviene correrlas antes de cada `git push`.
+`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, otra ronda, cartón ganador, sonido por dispositivo, marcas sin conexión, pantalla encendida, voces y la versión. Tarda alrededor de un minuto. Conviene correrlas antes de cada `git push`.
 
 ### API de eventos (Socket.IO, resumen)
 

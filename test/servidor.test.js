@@ -256,3 +256,120 @@ test('/info dice qué versión está publicada', async () => {
   const html = await (await fetch(h.baseUrl())).text();
   assert.ok(html.includes(info.assets), 'la página lleva la misma marca que informa el servidor');
 });
+
+const hostName = (room) => room.players.get(room.hostKey).name;
+
+test('si el cantor recarga la página, conserva el mando y nadie más canta', async () => {
+  h.TIMING.hostGrace = 400;
+  const { host, all: [, luis], room } = await h.tiedGame(['Ana', 'Luis']);
+  const hosts = new Set();
+  luis.socket.on('roomUpdate', (d) => hosts.add(d.players.find((p) => p.isHost).name));
+  host.socket.disconnect();
+  await h.until('Ana queda desconectada', () => !room.players.get(host.key).online);
+  await h.sleep(100);
+  const back = await h.client();
+  assert.equal((await back.send('rejoinRoom', { roomId: host.roomId, key: host.key })).isHost, true);
+  await h.sleep(450);
+  assert.deepEqual([...hosts], ['Ana']);
+
+  back.socket.disconnect(); // ahora sí se va
+  await h.until('pasa a Luis', () => hostName(room) === 'Luis', 1500);
+  const again = await h.client();
+  assert.equal((await again.send('rejoinRoom', { roomId: host.roomId, key: host.key })).isHost, true, 'y al volver lo recupera');
+  h.TIMING.hostGrace = 0;
+});
+
+test('mientras se espera al cantor, quien entra a la sala no le quita el mando', async () => {
+  h.TIMING.hostGrace = 300;
+  const host = await h.createRoom('Ana');
+  const room = h.rooms.get(host.roomId);
+  host.socket.disconnect();
+  await h.until('Ana queda desconectada', () => !room.players.get(host.key).online);
+  const luis = await h.joinRoom(host.roomId, 'Luis');
+  assert.equal(luis.isHost, false);
+  await h.until('si Ana no vuelve, dirige Luis', () => hostName(room) === 'Luis', 1500);
+  h.TIMING.hostGrace = 0;
+});
+
+test('si se caen todos, al volver las balotas siguen saliendo solas', async () => {
+  h.TIMING.firstBall = 60;
+  h.AUTO_SPEEDS.normal = [40, 50];
+  const { host, all: [, luis], room } = await h.tiedGame(['Ana', 'Luis']);
+  await host.send('toggleAutoDraw', { on: true });
+  await h.until('salen solas', () => room.calledNumbers.length >= 2);
+  host.socket.disconnect();
+  luis.socket.disconnect();
+  await h.until('se detiene', () => !room.autoDraw);
+  const eva = await h.joinRoom(host.roomId, 'Eva'); // solo mira: no la reanuda
+  eva.socket.disconnect();
+  await h.until('Eva se fue', () => ![...room.players.values()].some((p) => p.online));
+  const count = room.calledNumbers.length;
+  const back = await h.client();
+  await back.send('rejoinRoom', { roomId: host.roomId, key: host.key });
+  await h.until('siguen solas', () => room.calledNumbers.length > count);
+
+  await back.send('toggleAutoDraw', { on: false }); // pero si estaba en pausa, sigue en pausa
+  back.socket.disconnect();
+  await h.until('Ana se fue', () => !room.players.get(host.key).online);
+  const last = await h.client();
+  await last.send('rejoinRoom', { roomId: host.roomId, key: host.key });
+  await h.sleep(150);
+  assert.equal(room.autoDraw, false);
+  h.TIMING.firstBall = 60000;
+});
+
+test('otra ronda de una vez: mismos cartones o nuevos, y nadie se queda por fuera', async () => {
+  const host = await h.createRoom('Ana', { cards: 2 });
+  const luis = await h.joinRoom(host.roomId, 'Luis');
+  await h.startManual(host);
+  const eva = await h.joinRoom(host.roomId, 'Eva');
+  const room = h.rooms.get(host.roomId);
+  const before = cardsOf(host.roomId);
+  assert.equal((await luis.send('resetGame', { keepCards: true, start: true })).ok, false, 'solo el cantor');
+  assert.deepEqual(await host.send('resetGame', { keepCards: true, start: true }), { ok: true, kept: true, started: true });
+  assert.equal(room.state, 'playing');
+  assert.equal(room.autoDraw, true);
+  assert.equal(cardsOf(host.roomId).Luis, before.Luis);
+  assert.equal(cardsOf(host.roomId).Eva.length, 2, 'quien miraba recibe los suyos');
+  assert.equal(eva.room.players.some((p) => p.spectator), false);
+  await host.send('resetGame', { keepCards: false, start: true });
+  assert.deepEqual(amounts(host.roomId), { Ana: 2, Luis: 2, Eva: 2 });
+  assert.ok(cardsOf(host.roomId).Luis.every((c) => !before.Luis.includes(c)), 'cartones nuevos');
+});
+
+test('otra ronda en modo Libre: cada quien conserva su cantidad y quien miraba elige ya jugando', async () => {
+  const host = await h.createRoom('Ana', { cards: 0 });
+  const luis = await h.joinRoom(host.roomId, 'Luis');
+  await host.send('setCards', { count: 1 });
+  await luis.send('setCards', { count: 3 });
+  await h.startManual(host);
+  const eva = await h.joinRoom(host.roomId, 'Eva');
+  const before = cardsOf(host.roomId);
+  assert.equal((await host.send('resetGame', { keepCards: false, start: true })).started, true);
+  assert.deepEqual(amounts(host.roomId), { Ana: 1, Luis: 3, Eva: 0 });
+  assert.ok(cardsOf(host.roomId).Luis.every((c) => !before.Luis.includes(c)));
+  assert.equal((await eva.send('setCards', { count: 2 })).ok, true);
+  assert.deepEqual(amounts(host.roomId), { Ana: 1, Luis: 3, Eva: 2 });
+
+  // Si alguien no tiene cartones no se puede empezar: queda en la sala y se dice por qué.
+  const room = h.rooms.get(host.roomId);
+  [...room.players.values()].find((p) => p.name === 'Eva').cards = [];
+  const r = await host.send('resetGame', { keepCards: true, start: true });
+  assert.equal(r.started, false);
+  assert.match(r.error, /Eva/);
+  assert.equal(room.state, 'lobby');
+});
+
+test('el premio lleva el cartón ganador de cada uno', async () => {
+  const { host, all: [ana, luis], room, card } = await h.tiedGame(['Ana', 'Luis'], 'esquinas');
+  const corners = [0, 4, 20, 24];
+  await h.draw(host, room, h.numsOf(card, corners));
+  for (const c of [ana, luis]) for (const i of corners) await h.mark(c, i);
+  await h.until('empate', () => host.winners.length === 2);
+  const { cards, pids } = host.winners.at(-1);
+  assert.equal(pids.length, 2);
+  assert.deepEqual(cards.map((c) => c.name), ['Ana', 'Luis']);
+  assert.deepEqual(cards[0].nums, card.cells.map((c) => (c.free ? 0 : c.num)));
+  assert.deepEqual(cards[0].cells, corners);
+  assert.deepEqual(host.room.winners.esquinas.cards, cards, 'también para quien entre después');
+});

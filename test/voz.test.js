@@ -17,9 +17,9 @@ afterEach(() => {
 });
 
 // Cantor en la página, con la partida empezada.
-async function singer({ guest = 'Ana', mode = 'esquinas', seconds = () => 0.05, store, play = true, auto = false } = {}) {
+async function singer({ guest = 'Ana', mode = 'esquinas', seconds = () => 0.05, store, play = true, auto = false, setup } = {}) {
   const log = [];
-  const page = await h.openPage('/', { name: 'Lucía', sound: { log, seconds }, store });
+  const page = await h.openPage('/', { name: 'Lucía', sound: { log, seconds }, store, setup });
   opened.push(page);
   page.click('#btnShowCreate');
   if (!play) page.click('#roleSelect [data-play="false"]');
@@ -32,7 +32,7 @@ async function singer({ guest = 'Ana', mode = 'esquinas', seconds = () => 0.05, 
   const card = [...room.players.values()].find((p) => p.name === guest).cards[0];
   page.click('#btnStart');
   await h.until('empieza', () => page.view() === 'game');
-  if (!auto) page.click('#btnAuto'); // a mano, para decidir qué balotas salen
+  if (!auto) await h.pausePage(page); // a mano, para decidir qué balotas salen
   const next = async (num) => { // hace salir este número tocando el botón
     room.remainingBalls = room.remainingBalls.filter((x) => x !== num).concat(num);
     await h.until('se puede sacar', () => !page.$('#btnDraw').disabled);
@@ -167,4 +167,81 @@ test('en empate los nombra a los dos', async () => {
   page.window.eval('socket').emit('markCell', { cardIndex: 0, cellIndex: 24, marked: true });
   await h.until('los nombra', () => log.includes('fin gano-lusia'));
   assert.deepEqual(spoken().slice(-3), ['gana-empate', 'gano-ana', 'gano-lusia']);
+});
+
+// Jugador en la página, con el sonido anotado, en una sala que dirige otra persona.
+async function listener({ store, name = 'Mateo' } = {}) {
+  const log = [];
+  const host = await h.createRoom('Lucía', { cards: 1 });
+  await host.send('setGameMode', { mode: 'esquinas' });
+  const page = await h.joinWithPage(host.roomId, name, { sound: { log, seconds: () => 0.05 }, store });
+  opened.push(page);
+  const room = h.rooms.get(host.roomId);
+  await h.startManual(host);
+  await h.until('empieza', () => page.view() === 'game');
+  return { page, host, room, log, card: [...room.players.values()].find((p) => p.name === name).cards[0] };
+}
+
+test('al jugador no le canta nadie hasta que prende la voz, y se recuerda', async () => {
+  const { page, host, room, log } = await listener();
+  await h.draw(host, room, [30]);
+  await h.until('ve la balota', () => page.text('#calledCount') === '1');
+  assert.deepEqual(log, [], 'de entrada solo canta el dispositivo del cantor');
+  page.click('#btnSound');
+  assert.equal(page.visible('#soundModal'), true);
+  assert.equal(page.$('#soundModal .active').dataset.sound, 'efectos');
+  page.click('#soundModal [data-sound="voz"]');
+  await h.until('se oye la que está en juego', () => log.includes('ball-30'));
+  assert.equal(page.$('#btnSound').getAttribute('aria-label'), 'Sonido: Voz');
+  await h.draw(host, room, [7]);
+  await h.until('canta la siguiente', () => log.includes('ball-7'));
+  assert.deepEqual(JSON.parse(page.window.localStorage.getItem('bingoSonido')), { host: 'voz', player: 'voz' });
+});
+
+test('con la voz prendida, el jugador oye la frase de inicio, el aviso y el nombre de quien gana', async () => {
+  const { page, host, room, log, card } = await listener({ store: { bingoSonido: '{"player":"voz"}' } });
+  await h.until('abre', () => log.includes('intro'));
+  const corners = [0, 4, 20, 24];
+  await h.draw(host, room, h.numsOf(card, corners));
+  await h.until('se habilitan', () => page.$$('.cell.called').length === 4);
+  for (const i of corners.slice(0, 3)) page.click(`.cell[data-cell="${i}"]`);
+  page.click('.cell[data-cell="24"]');
+  await h.until('lo nombra', () => log.includes('gano-mateo'));
+});
+
+test('en silencio no suena nada, tampoco los avisos', async () => {
+  let notes = 0;
+  const { page, next, log } = await singer({ setup: (w) => {
+    const Real = w.AudioContext;
+    w.AudioContext = class extends Real { createOscillator() { notes++; return super.createOscillator(); } };
+  } });
+  await next(22);
+  assert.ok(notes > 0, 'con sonido, la balota trae su campanada');
+  page.click('#soundModal [data-sound="silencio"]');
+  const before = notes;
+  const said = log.filter((x) => !/^(fin|corte)/.test(x)).length;
+  page.click('#btnDraw');
+  await h.until('sale otra', () => page.text('#calledCount') === '2');
+  await h.sleep(300);
+  assert.equal(notes, before);
+  assert.equal(log.filter((x) => !/^(fin|corte)/.test(x)).length, said);
+});
+
+test('lo que no está grabado lo dice una voz masculina latina, como la que canta', async () => {
+  const list = [['Mónica', 'es-ES'], ['Paulina', 'es-MX'], ['Eddy (español (México))', 'es-MX'], ['Jorge', 'es-ES'], ['Juan', 'es-MX'], ['Thomas', 'fr-FR']]
+    .map(([name, lang]) => ({ name, lang }));
+  const { page } = await singer();
+  const w = page.window;
+  const pick = (voices) => { w.eval('cachedVoices = []'); w.speechSynthesis.getVoices = () => voices; const r = w.pickVoice(); return [r.voice && r.voice.name, r.sure]; };
+  assert.deepEqual(pick(list), ['Juan', true]);
+  assert.deepEqual(pick(list.slice(0, 4)), ['Jorge', true], 'antes una de España que una robótica');
+  assert.deepEqual(pick(list.slice(0, 3)), ['Eddy (español (México))', true], 'nunca la femenina si hay otra');
+  assert.deepEqual(pick([{ name: 'español Estados Unidos', lang: 'es_US' }]), ['español Estados Unidos', false]);
+  assert.deepEqual(pick([]), [null, false]);
+  page.click('#btnReset');
+  page.click('#btnConfirmLobby');
+  await h.until('vuelve a la sala', () => page.view() === 'lobby');
+  page.click('[data-voice="dalia"]');
+  await h.until('cambia la voz', () => page.window.eval('voiceDir()') === 'dalia');
+  assert.deepEqual(pick(list), ['Paulina', true], 'si canta una mujer, el respaldo también');
 });

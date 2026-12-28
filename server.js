@@ -22,6 +22,7 @@ const TIMING = {
   firstBall: 2000, // de "Comenzar" a la primera balota: da para la frase de inicio
   drawGap: 1200, // pausa mínima entre dos balotas manuales
   prizePause: 8000, // respiro del sorteo automático tras un premio intermedio
+  hostGrace: 20000, // lo que se espera al cantor que se desconecta antes de pasar el mando
 };
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -248,7 +249,8 @@ const rooms = new Map();
 //   id, hostKey, players: Map(playerKey -> player),
 //   state: 'lobby' | 'playing',
 //   calledNumbers: [], remainingBalls: [], currentBall: null, ballSeq: 0,
-//   winners: { objetivo: { ballSeq, players: [{ pid, name }] } }, autoDraw, autoTimer, cleanupTimer
+//   winners: { objetivo: { ballSeq, players: [{ pid, name, nums, cells }] } }, autoDraw, autoTimer,
+//   autoHeld (se detuvo porque no quedó nadie conectado), hostTimer, cleanupTimer
 // }
 // player = { key, id (socket actual o null), name, hostPlays, online, cards, marked }
 
@@ -258,16 +260,23 @@ function joinNames(names) {
   return `${names.slice(0, -1).join(', ')} y ${names[names.length - 1]}`;
 }
 
-// Lo que se publica de un premio: puede tener varios ganadores si hubo empate.
+// Lo que se publica de un premio: puede tener varios ganadores si hubo empate. Va el cartón
+// con el que ganó cada uno (0 = GRATIS) y sus casillas, para que todos lo puedan revisar.
 function prizeSummary(prize) {
   const names = prize.players.map((p) => p.name);
-  return { name: joinNames(names), names };
+  return {
+    name: joinNames(names),
+    names,
+    pids: prize.players.map((p) => p.pid),
+    cards: prize.players.map(({ name, nums, cells }) => ({ name, nums, cells })),
+  };
 }
 
 function roomState(room) {
   return {
     id: room.id,
     state: room.state,
+    restarting: !!room.restarting, // "Otra ronda": pasa por la sala de espera solo un instante
     calledNumbers: room.calledNumbers.slice(),
     currentBall: room.currentBall,
     ballSeq: room.ballSeq,
@@ -310,6 +319,13 @@ function sendYourCards(socket, room, player) {
   });
 }
 
+function sendAllCards(room) {
+  for (const p of room.players.values()) {
+    const s = p.online && io.sockets.sockets.get(p.id);
+    if (s) sendYourCards(s, room, p);
+  }
+}
+
 function cancelCleanup(room) {
   if (room.cleanupTimer) {
     clearTimeout(room.cleanupTimer);
@@ -324,6 +340,7 @@ function scheduleCleanup(room) {
     const anyone = [...room.players.values()].some((p) => p.online);
     if (!anyone) {
       stopAutoDraw(room);
+      clearTimeout(room.hostTimer);
       rooms.delete(room.id);
     }
   }, TIMING.cleanup);
@@ -333,9 +350,34 @@ function scheduleCleanup(room) {
 // programa el borrado de la sala. Se llama siempre que alguien se va o se cae.
 function handleIfEmpty(room) {
   if ([...room.players.values()].some((p) => p.online)) return;
+  const held = room.autoDraw || room.autoHeld;
   stopAutoDraw(room);
+  room.autoHeld = held;
   scheduleCleanup(room);
 }
+
+// Volvió alguien que juega o dirige: si las balotas salían solas, siguen saliendo.
+function resumeAutoDraw(room) {
+  if (room.autoHeld && room.state === 'playing' && !gameFinished(room)) startAutoDraw(room, TIMING.firstBall);
+  room.autoHeld = false;
+}
+
+// --- El mando del cantor ---
+// Una recarga o un corte corto no se lo quita: solo pasa a otro si no vuelve a tiempo.
+function passHostLater(room) {
+  clearTimeout(room.hostTimer);
+  room.hostTimer = setTimeout(() => {
+    room.hostTimer = null;
+    if (!rooms.has(room.id) || room.players.get(room.hostKey)?.online) return;
+    const online = [...room.players.values()].filter((p) => p.online);
+    const next = online.find((p) => !p.spectator) || online[0];
+    if (!next) return; // no hay nadie: lo toma el primero que llegue
+    room.hostKey = next.key;
+    emitRoom(room);
+  }, TIMING.hostGrace);
+}
+// ¿Se quedó la sala sin cantor? (se fue y ya se le esperó)
+const hostIsGone = (room) => !room.hostTimer && room.players.get(room.hostKey)?.online !== true;
 
 const LINES = [];
 for (let r = 0; r < 5; r++) LINES.push([0, 1, 2, 3, 4].map((c) => r * 5 + c));
@@ -418,9 +460,10 @@ function awardPrize(room, socket, goal, player, cardIndex, cells) {
     prize = { ballSeq: room.ballSeq, players: [] };
     room.winners[goal] = prize;
   }
-  prize.players.push({ pid: player.pid, name: player.name });
+  const nums = player.cards[cardIndex].cells.map((c) => (c.free ? 0 : c.num));
+  prize.players.push({ pid: player.pid, name: player.name, nums, cells });
   player.wins = (player.wins || 0) + 1;
-  io.to(room.id).emit('winner', { goal, ...prizeSummary(prize), pids: prize.players.map((p) => p.pid) });
+  io.to(room.id).emit('winner', { goal, ...prizeSummary(prize) });
   if (socket) socket.emit('winHighlight', { goal, cardIndex, cells });
   if (gameFinished(room)) { // objetivo final: se detiene el sorteo y termina la ronda
     stopAutoDraw(room);
@@ -469,6 +512,7 @@ function stopAutoDraw(room) {
     room.autoTimer = null;
   }
   room.autoDraw = false;
+  room.autoHeld = false;
 }
 
 // Ritmos del sorteo automático: pausa aleatoria entre balota y balota (ms).
@@ -503,6 +547,49 @@ function startAutoDraw(room, delay = Math.max(300, room.lastDrawAt + autoInterva
   if (room.autoDraw) return;
   room.autoDraw = true;
   scheduleAutoStep(room, delay);
+}
+
+// ¿Qué impide empezar la partida? null = nada.
+function startProblem(room) {
+  const withCards = [...room.players.values()].filter((p) => p.cards.length > 0);
+  if (withCards.length === 0) {
+    return { error: 'Nadie ha elegido cartones todavía.' };
+  }
+  if (!withCards.some((p) => p.online)) {
+    return { error: 'Todos los jugadores con cartones están desconectados.' };
+  }
+
+  // Todos los jugadores presentes deben tener sus cartones elegidos.
+  const missing = [...room.players.values()]
+    .filter((p) => p.online && !p.directOnly && !p.spectator && p.cards.length === 0)
+    .map((p) => p.name);
+  if (missing.length) {
+    return { error: `Faltan cartones por elegir: ${missing.join(', ')}.`, missing };
+  }
+  return null;
+}
+
+// Empieza una ronda: balotas nuevas, marcas en limpio y a sacarlas solas.
+function beginRound(room) {
+  stopAutoDraw(room);
+  room.calledNumbers = [];
+  room.remainingBalls = makeBalls();
+  room.currentBall = null;
+  room.ballSeq = 0;
+  room.winners = {};
+  room.lastDrawAt = 0;
+  room.roundStartedAt = Date.now();
+  room.roundEndedAt = 0;
+  room.state = 'playing';
+  for (const p of room.players.values()) {
+    p.marked = p.cards.map(() => new Set());
+    p.almost = null;
+  }
+  // Arranca solo en automático; el cantor lo pausa si prefiere sacarlas a mano.
+  startAutoDraw(room, TIMING.firstBall);
+
+  emitRoom(room);
+  sendAllCards(room);
 }
 
 // ---------------------------------------------------------------------------
@@ -553,6 +640,9 @@ io.on('connection', (socket) => {
         autoDraw: false,
         autoSpeed: 'normal',
         autoTimer: null,
+        autoHeld: false,
+        hostTimer: null,
+        restarting: false,
         cleanupTimer: null,
         lastDrawAt: 0,
         roundStartedAt: 0,
@@ -600,8 +690,8 @@ io.on('connection', (socket) => {
       socket.data.playerKey = key;
       socket.join(roomId);
       cancelCleanup(room);
-      // Si el cantor está desconectado, el recién llegado toma el rol (salvo si es espectador).
-      if (!spectator && room.players.get(room.hostKey)?.online !== true) room.hostKey = key;
+      // Si la sala se quedó sin cantor, el recién llegado toma el rol (salvo si es espectador).
+      if (!spectator && hostIsGone(room)) room.hostKey = key;
       socket.emit('chatLog', room.chat || []);
       dealShared(room);
       emitRoom(room);
@@ -640,9 +730,14 @@ io.on('connection', (socket) => {
       // bloquear el móvil): el traspaso por desconexión es solo temporal.
       if (room.ownerKey === key) {
         room.hostKey = key;
-      } else if (!player.spectator && room.players.get(room.hostKey)?.online !== true) {
+      } else if (!player.spectator && hostIsGone(room)) {
         room.hostKey = key; // si el cantor no está, el primero que vuelve toma el rol
       }
+      if (room.hostKey === key) { // volvió a tiempo: ya no hay que buscarle reemplazo
+        clearTimeout(room.hostTimer);
+        room.hostTimer = null;
+      }
+      if (!player.spectator) resumeAutoDraw(room);
 
       // Enviar estado actual y sus cartones/marcas tal como estaban.
       socket.emit('roomUpdate', roomState(room));
@@ -807,46 +902,9 @@ io.on('connection', (socket) => {
     if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede empezar.' });
     if (room.state !== 'lobby') return cb?.({ ok: false, error: 'La partida ya empezó.' });
 
-    const withCards = [...room.players.values()].filter((p) => p.cards.length > 0);
-    if (withCards.length === 0) {
-      return cb?.({ ok: false, error: 'Nadie ha elegido cartones todavía.' });
-    }
-    if (!withCards.some((p) => p.online)) {
-      return cb?.({ ok: false, error: 'Todos los jugadores con cartones están desconectados.' });
-    }
-
-    // Todos los jugadores presentes deben tener sus cartones elegidos.
-    const missing = [...room.players.values()]
-      .filter((p) => p.online && !p.directOnly && !p.spectator && p.cards.length === 0)
-      .map((p) => p.name);
-    if (missing.length) {
-      return cb?.({ ok: false, error: `Faltan cartones por elegir: ${missing.join(', ')}.`, missing });
-    }
-
-    stopAutoDraw(room);
-    room.calledNumbers = [];
-    room.remainingBalls = makeBalls();
-    room.currentBall = null;
-    room.ballSeq = 0;
-    room.winners = {};
-    room.lastDrawAt = 0;
-    room.roundStartedAt = Date.now();
-    room.roundEndedAt = 0;
-    room.state = 'playing';
-    for (const p of room.players.values()) {
-      p.marked = p.cards.map(() => new Set());
-      p.almost = null;
-    }
-    // Arranca solo en automático; el cantor lo pausa si prefiere sacarlas a mano.
-    startAutoDraw(room, TIMING.firstBall);
-
-    emitRoom(room);
-    for (const p of room.players.values()) {
-      if (p.online && p.id) {
-        const s = io.sockets.sockets.get(p.id);
-        if (s) sendYourCards(s, room, p);
-      }
-    }
+    const problem = startProblem(room);
+    if (problem) return cb?.({ ok: false, ...problem });
+    beginRound(room);
     cb?.({ ok: true });
   });
 
@@ -957,9 +1015,10 @@ io.on('connection', (socket) => {
     if (!room) return cb?.({ ok: false, error: 'Sala no encontrada' });
     if (!isHostOf(room)) return cb?.({ ok: false, error: 'Solo el cantor puede reiniciar.' });
 
-    // keepCards = true → "otra ronda con los mismos cartones": se conservan los
-    // cartones de todos y solo se limpian las marcas de la ronda anterior.
+    // keepCards: se conservan los cartones de todos y solo se limpian las marcas.
+    // start: la ronda empieza de una vez, sin quedarse en la sala de espera.
     const keepCards = data?.keepCards === true;
+    const start = data?.start === true;
     stopAutoDraw(room);
     room.state = 'lobby';
     room.calledNumbers = [];
@@ -974,14 +1033,25 @@ io.on('connection', (socket) => {
       p.keptCards = keepCards && p.cards.length > 0;
       if (keepCards) {
         p.marked = p.cards.map(() => new Set());
+      } else if (start && !room.cardsPerPlayer && p.cards.length) {
+        dealCards(room, p, p.cards.length); // modo Libre: otros cartones, la misma cantidad que llevaba
       } else {
         p.cards = [];
         p.marked = [];
       }
     }
     dealShared(room);
+    // Quien miraba ya puede jugar. En modo Libre elige sus cartones con la ronda empezada.
+    const late = start ? [...room.players.values()].filter((p) => p.spectator && !p.directOnly) : [];
+    const problem = start ? startProblem(room) : null;
+    room.restarting = start && !problem;
     emitRoom(room);
-    cb?.({ ok: true, kept: keepCards });
+    room.restarting = false;
+    if (start && !problem) {
+      late.forEach((p) => { p.spectator = false; });
+      beginRound(room);
+    } else if (start) sendAllCards(room);
+    cb?.({ ok: true, kept: keepCards, started: start && !problem, error: problem?.error });
   });
 
   socket.on('disconnect', () => {
@@ -995,12 +1065,8 @@ io.on('connection', (socket) => {
     player.online = false;
     player.id = null;
 
-    // Si se fue el cantor, cede el rol a alguien que esté conectado.
-    if (room.hostKey === key) {
-      const next = [...room.players.values()].find((p) => p.online && p.key !== key && !p.spectator)
-        || [...room.players.values()].find((p) => p.online && p.key !== key);
-      if (next) room.hostKey = next.key;
-    }
+    // Si era el cantor, se le espera un momento antes de pasarle el mando a otro.
+    if (room.hostKey === key) passHostLater(room);
 
     handleIfEmpty(room);
     emitRoom(room);
@@ -1018,7 +1084,9 @@ function localAddresses() {
       if (net.family === 'IPv4' && !net.internal) out.push(net.address);
     }
   }
-  return out;
+  // Primero la de la Wi‑Fi de casa: es la que va en el código QR.
+  const rank = (ip) => (/^192\.168\./.test(ip) ? 0 : /^(10|172\.(1[6-9]|2\d|3[01]))\./.test(ip) ? 1 : 2);
+  return out.sort((a, b) => rank(a) - rank(b));
 }
 
 function start() {

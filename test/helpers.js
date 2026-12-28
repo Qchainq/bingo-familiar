@@ -7,6 +7,7 @@ const { server, io, rooms, TIMING, AUTO_SPEEDS } = require('../server.js');
 
 TIMING.drawGap = 0; // las pruebas no esperan entre balotas
 TIMING.firstBall = 60000; // ni les sale una sola, salvo a las que prueban el automático
+TIMING.hostGrace = 0; // ni esperan al cantor que se desconecta, salvo la que prueba eso
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sockets = [];
@@ -21,7 +22,7 @@ async function start() {
 async function stop() {
   pages.forEach((p) => p.window.close());
   sockets.forEach((s) => s.disconnect());
-  rooms.forEach((room) => { clearTimeout(room.autoTimer); clearTimeout(room.cleanupTimer); });
+  rooms.forEach((room) => { clearTimeout(room.autoTimer); clearTimeout(room.cleanupTimer); clearTimeout(room.hostTimer); });
   rooms.clear();
   await new Promise((r) => io.close(r));
 }
@@ -122,7 +123,7 @@ function fakeAudio(w, { log, seconds }) {
   };
 }
 
-async function openPage(path = '/', { session, name = 'Mateo', sound, store = {} } = {}) {
+async function openPage(path = '/', { session, name = 'Mateo', sound, store = {}, setup = () => {} } = {}) {
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => {
@@ -146,6 +147,8 @@ async function openPage(path = '/', { session, name = 'Mateo', sound, store = {}
       w.localStorage.setItem('bingoName', name);
       Object.entries(store).forEach(([k, v]) => w.localStorage.setItem(k, v));
       if (session) w.localStorage.setItem('bingoSession_v1', JSON.stringify(session));
+      w.confirm = () => true;
+      setup(w);
     },
   });
   const { window } = dom;
@@ -168,15 +171,22 @@ async function openPage(path = '/', { session, name = 'Mateo', sound, store = {}
   return page;
 }
 
-async function joinWithPage(roomId, name) {
-  const page = await openPage('/', { name });
+async function joinWithPage(roomId, name, options) {
+  const page = await openPage('/', { name, ...options });
   page.type('#codeInput', roomId);
   page.click('#btnJoin');
   await until(`${name} entra a la sala`, () => page.view() !== 'home');
   return page;
 }
 
+// "Pausa" y a sacarlas a mano. Tras tocarla, "Sacar balota" no responde por un momento.
+async function pausePage(page) {
+  page.click('#btnAuto');
+  await until('queda en manual', () => !page.$('#btnDraw').disabled);
+  await sleep(720);
+}
+
 module.exports = {
   TIMING, AUTO_SPEEDS, rooms, sleep, until, start, stop, client, createRoom, joinRoom,
-  startManual, tiedGame, draw, mark, numsOf, openPage, joinWithPage, baseUrl: () => base,
+  startManual, pausePage, tiedGame, draw, mark, numsOf, openPage, joinWithPage, baseUrl: () => base,
 };

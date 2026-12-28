@@ -35,6 +35,8 @@
       <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></symbol>
       <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3"/></symbol>
       <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4Zm12.5-1.5a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/></symbol>
+      <symbol id="i-low" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4Zm12.5-1.5a5 5 0 0 1 0 7"/></symbol>
+      <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4Zm12.5-.5 5 5m0-5-5 5"/></symbol>
       <symbol id="i-hand" viewBox="0 0 24 24"><path d="M3 10v4l3 .6V9.4L3 10Zm3-.6L18 5v14L6 14.6M8 15.3V19a1.5 1.5 0 0 0 3 0v-2.6M21 10v4"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
       <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
@@ -185,13 +187,22 @@
           <p id="modeInfo" class="note"></p>
         </div>
 
-        <div class="panel" id="voiceBox">
-          <div class="panel-head">
-            <h2>Voz que canta</h2>
-            <button id="btnVoiceTest" type="button" class="btn-link"><svg class="ico"><use href="#i-sound"/></svg> Probar</button>
+        <div class="panel" id="soundBox">
+          <h2>Sonido en este dispositivo</h2>
+          <div class="seg sound-select" role="group" aria-label="Sonido en este dispositivo">
+            <button type="button" data-sound="voz">Voz</button>
+            <button type="button" data-sound="efectos">Solo efectos</button>
+            <button type="button" data-sound="silencio">Silencio</button>
           </div>
-          <p class="note">Solo suena en este dispositivo.</p>
-          <div id="voiceSelect" class="voice-select"></div>
+          <p class="note sound-note" role="status"></p>
+          <!-- El cantor elige la voz de la sala: es la misma en todos los dispositivos -->
+          <div id="voiceBox" class="hidden">
+            <div class="panel-head">
+              <h2>Voz que canta</h2>
+              <button id="btnVoiceTest" type="button" class="btn-link"><svg class="ico"><use href="#i-sound"/></svg> Probar</button>
+            </div>
+            <div id="voiceSelect" class="voice-select"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -213,6 +224,7 @@
       </button>
       <div class="topbar-actions">
         <button class="icon-btn fullscreen-btn" title="Pantalla completa" aria-label="Pantalla completa"><svg class="ico"><use href="#i-full"/></svg></button>
+        <button id="btnSound" class="icon-btn" title="Sonido" aria-label="Sonido"></button>
         <button id="btnShareGame" class="icon-btn" title="Compartir enlace" aria-label="Compartir enlace"><svg class="ico"><use href="#i-share"/></svg></button>
         <button class="icon-btn chat-toggle" title="Chat" aria-label="Chat de la sala"><svg class="ico"><use href="#i-chat"/></svg><span class="chat-badge hidden"></span></button>
         <button id="btnLeaveGame" class="icon-btn" title="Salir de la sala" aria-label="Salir de la sala"><svg class="ico"><use href="#i-exit"/></svg></button>
@@ -283,7 +295,8 @@
         <button type="button" data-emoji="😱" aria-label="Susto">😱</button>
         <button type="button" data-emoji="❤️" aria-label="Corazón">❤️</button>
       </div>
-      <button id="btnReset" class="btn btn-soft"><svg class="ico"><use href="#i-again"/></svg> Nueva ronda</button>
+      <button id="btnNext" class="btn btn-primary"><svg class="ico"><use href="#i-again"/></svg> Otra ronda</button>
+      <button id="btnReset" class="btn btn-soft"></button>
       <p class="kbd-hint"><kbd>Espacio</kbd> sacar balota · <kbd>A</kbd> pausa / automático · <kbd>Esc</kbd> cerrar</p>
     </footer>
 
@@ -306,13 +319,22 @@
   <!-- Aviso: ganador -->
   <div id="winOverlay" class="overlay hidden">
     <div class="overlay-card win-card" role="dialog" aria-modal="true" aria-labelledby="winTitle">
-      <svg class="ico win-cup"><use href="#i-cup"/></svg>
-      <h2 id="winTitle" class="win-title">¡Felicitaciones!</h2>
-      <p id="winName" class="win-name"></p>
-      <p id="winText" class="win-text"></p>
-      <p id="winStats" class="win-stats"></p>
-      <p id="winBoard" class="win-board hidden"></p>
-      <button id="btnWinClose" class="btn btn-primary">Seguir</button>
+      <div class="win-body">
+        <svg class="ico win-cup"><use href="#i-cup"/></svg>
+        <h2 id="winTitle" class="win-title">¡Felicitaciones!</h2>
+        <p id="winName" class="win-name"></p>
+        <p id="winText" class="win-text"></p>
+        <!-- El cartón con el que ganó, para que todos lo revisen -->
+        <div id="winCards" class="win-cards"></div>
+        <p id="winStats" class="win-stats"></p>
+        <p id="winBoard" class="win-board hidden"></p>
+      </div>
+      <p id="winWait" class="win-wait hidden"></p>
+      <div class="win-actions">
+        <button id="btnAgain" class="btn btn-primary hidden"><svg class="ico"><use href="#i-again"/></svg> Otra ronda</button>
+        <button id="btnAgainNew" class="btn btn-soft hidden">Cartones nuevos</button>
+        <button id="btnWinClose" class="btn btn-primary">Seguir</button>
+      </div>
     </div>
   </div>
 
@@ -340,13 +362,33 @@
       <h2 id="confirmTitle">Nueva ronda</h2>
       <button id="btnConfirmKeep" class="choice">
         <svg class="ico"><use href="#i-again"/></svg>
-        <span><strong>Mismos cartones</strong><small>Todos conservan los suyos; solo se borran las marcas.</small></span>
+        <span><strong>Mismos cartones</strong><small>Empieza ya. Todos conservan los suyos.</small></span>
       </button>
       <button id="btnConfirmOk" class="choice">
         <svg class="ico"><use href="#i-card"/></svg>
-        <span><strong id="confirmNewTitle">Elegir de nuevo</strong><small id="confirmNewText">Cada quien vuelve a escoger cuántos cartones quiere.</small></span>
+        <span><strong>Cartones nuevos</strong><small>Empieza ya. Todos reciben otros números.</small></span>
+      </button>
+      <button id="btnConfirmLobby" class="choice">
+        <svg class="ico"><use href="#i-tune"/></svg>
+        <span><strong>Volver a la sala</strong><small>Para cambiar cómo se gana, la voz o cuántos cartones.</small></span>
       </button>
       <button id="btnConfirmCancel" class="btn btn-soft">Cancelar</button>
+    </div>
+  </div>
+
+  <!-- Hoja: sonido de este dispositivo -->
+  <div id="soundModal" class="overlay sheet hidden">
+    <div class="overlay-card sound-card" role="dialog" aria-modal="true" aria-labelledby="soundTitle">
+      <div class="panel-head">
+        <h2 id="soundTitle">Sonido en este dispositivo</h2>
+        <button id="btnSoundClose" class="icon-btn" aria-label="Cerrar"><svg class="ico"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="seg sound-select" role="group" aria-labelledby="soundTitle">
+        <button type="button" data-sound="voz">Voz</button>
+        <button type="button" data-sound="efectos">Solo efectos</button>
+        <button type="button" data-sound="silencio">Silencio</button>
+      </div>
+      <p class="note sound-note" role="status"></p>
     </div>
   </div>
 

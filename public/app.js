@@ -79,6 +79,7 @@ const VOICES = [
   { id: 'elvira', name: 'Elvira', desc: 'Española · femenina', flag: '🇪🇸' },
 ];
 function voiceMeta(id) { return VOICES.find((v) => v.id === id) || VOICES[0]; }
+const voiceIsMale = () => /masculina/.test(voiceMeta(voiceDir()).desc);
 function voiceDir() {
   const v = state.room && state.room.voice;
   return VOICES.some((x) => x.id === v) ? v : VOICES[0].id;
@@ -189,6 +190,7 @@ function resetLocal() {
   state.markedFlash = new Map();
   state.announcedStart = false;
   if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
+  pendingMarks.clear();
   lastRoster = null;
   lastHostPid = null;
   resetChat();
@@ -199,26 +201,53 @@ function resetLocal() {
 // ---------------------------------------------------------------------------
 // Mantener la pantalla encendida durante la partida, en todos los celulares: si se
 // bloquea, al cantor se le corta la voz y al jugador se le cae la conexión.
+const inGame = () => $('view-game').classList.contains('active');
 let wakeLock = null;
 let wakeLockPending = false;
 async function requestWakeLock() {
+  if (document.visibilityState !== 'visible') return;
+  if (!navigator.wakeLock) return playAwakeVideo();
+  if (wakeLock || wakeLockPending) return;
+  wakeLockPending = true;
   try {
-    if (!navigator.wakeLock || document.visibilityState !== 'visible') return;
-    if (wakeLock || wakeLockPending) return;
-    wakeLockPending = true;
     wakeLock = await navigator.wakeLock.request('screen');
     wakeLock.addEventListener('release', () => { wakeLock = null; });
-  } catch (e) { /* no soportado o denegado */ }
+  } catch (e) { playAwakeVideo(); /* lo negó, p. ej. por ahorro de batería */ }
   wakeLockPending = false;
 }
 function releaseWakeLock() {
   try { if (wakeLock) wakeLock.release(); } catch (e) { /* nada */ }
   wakeLock = null;
+  if (awakeVideo) awakeVideo.pause();
+}
+
+// Por la Wi‑Fi de casa la página va sin HTTPS, y ahí el navegador no ofrece Wake Lock. Un
+// video diminuto y sin sonido hace lo mismo: ni Safari ni Chrome apagan la pantalla mientras
+// corre. Solo vale si tiene pista de audio y no está en "muted", y Safari lo ignora con "loop"
+// o si llega al final. Dura menos de 5 s para que Android no lo muestre como música.
+let awakeVideo = null;
+let awakePrimed = false; // ya corrió una vez, tras un toque
+function playAwakeVideo() {
+  if (awakePrimed && !inGame()) return;
+  if (!awakeVideo) {
+    awakeVideo = document.createElement('video');
+    awakeVideo.className = 'awake-video';
+    awakeVideo.setAttribute('playsinline', '');
+    awakeVideo.setAttribute('aria-hidden', 'true');
+    awakeVideo.disableRemotePlayback = true;
+    awakeVideo.src = 'audio/despierta.mp4';
+    awakeVideo.addEventListener('timeupdate', () => { if (awakeVideo.currentTime > 3) awakeVideo.currentTime = 0; });
+    document.body.appendChild(awakeVideo);
+  }
+  if (!awakeVideo.paused) return;
+  // El iPhone solo lo deja correr si la primera vez fue con un toque: se prueba en cuanto
+  // tocan algo (al escribir el nombre) y se detiene hasta que empiece la partida.
+  awakeVideo.play().then(() => { awakePrimed = true; if (!inGame()) awakeVideo.pause(); }).catch(() => { /* al próximo toque */ });
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && $('view-game').classList.contains('active')) {
-    requestWakeLock();
-  }
+  if (document.visibilityState !== 'visible') return;
+  if (audioCtx) wakeAudio();
+  if (inGame()) requestWakeLock();
 });
 
 function showView(name) {
@@ -229,7 +258,7 @@ function showView(name) {
   else releaseWakeLock();
 }
 
-function toast(msg) {
+function toast(msg, ms = 2600) {
   let t = document.getElementById('toast');
   if (!t) {
     t = document.createElement('div');
@@ -239,7 +268,7 @@ function toast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(t._timer);
-  t._timer = setTimeout(() => t.classList.remove('show'), 2600);
+  t._timer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
 // ---------------------------------------------------------------------------
@@ -248,12 +277,62 @@ function toast(msg) {
 let audioCtx;
 function ensureAudio() {
   audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-  if (audioCtx.state === 'suspended') audioCtx.resume();
+  if (audioCtx.state !== 'running') audioCtx.resume().catch(() => { /* hará falta un toque */ });
   return audioCtx;
+}
+
+// Qué suena en este dispositivo: 'voz' canta las balotas, 'efectos' deja solo los avisos y
+// 'silencio' nada. Lo normal es que cante uno solo, el del cantor; quien juega desde otra casa
+// la prende en el suyo. Se recuerda aparte para cuando se dirige y para cuando se juega.
+const SOUNDS = {
+  voz: { icon: 'sound', name: 'Voz', host: 'Aquí se cantan las balotas.', player: 'Este dispositivo también canta las balotas. Si están juntos, mejor que cante uno solo.' },
+  efectos: { icon: 'low', name: 'Solo efectos', host: 'Aquí no se cantan las balotas: solo suenan los avisos.', player: 'Suenan los avisos. La voz la pone el cantor; si estás en otra casa, préndela aquí.' },
+  silencio: { icon: 'mute', name: 'Silencio', host: 'Aquí no suena nada.', player: 'Aquí no suena nada.' },
+};
+const sound = { host: 'voz', player: 'efectos' };
+try {
+  const saved = JSON.parse(localStorage.getItem('bingoSonido') || '{}');
+  for (const role of ['host', 'player']) if (SOUNDS[saved[role]]) sound[role] = saved[role];
+} catch (e) { /* nada */ }
+const soundRole = () => (state.isHost ? 'host' : 'player');
+const soundMode = () => sound[soundRole()];
+const sings = () => soundMode() === 'voz';
+
+function setSound(mode) {
+  if (!SOUNDS[mode]) return;
+  sound[soundRole()] = mode;
+  try { localStorage.setItem('bingoSonido', JSON.stringify(sound)); } catch (e) { /* nada */ }
+  voiceTurn++; // lo que estuviera cargando ya no se dice
+  stopCurrentVoice();
+  Object.assign(singing, { number: false, next: null, almost: false });
+  renderSound();
+  if (mode === 'efectos') chime();
+  if (mode !== 'voz') return;
+  // Que se oiga cómo quedó: la balota que está en juego o, en la sala, una cualquiera.
+  const ball = state.room && state.room.currentBall;
+  if (inGame()) prefetchVoice();
+  if (!inGame()) previewVoice();
+  else if (ball && !state.spinning) announceBall(ball);
+}
+
+function renderSound() {
+  const mode = SOUNDS[soundMode()];
+  document.querySelectorAll('.sound-select button').forEach((b) => {
+    const on = b.dataset.sound === soundMode();
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  document.querySelectorAll('.sound-note').forEach((el) => { if (el.textContent !== mode[soundRole()]) el.textContent = mode[soundRole()]; });
+  const btn = $('btnSound');
+  if (btn.dataset.icon === mode.icon) return;
+  btn.dataset.icon = mode.icon;
+  btn.innerHTML = icon(mode.icon);
+  btn.setAttribute('aria-label', `Sonido: ${mode.name}`);
 }
 
 // Notas seguidas: todos los sonidos del juego salen de aquí.
 function tones(freqs, { type = 'sine', gain = 0.25, step = 0.12, length = 0.5 } = {}) {
+  if (soundMode() === 'silencio') return;
   try {
     const ctx = ensureAudio();
     freqs.forEach((f, i) => {
@@ -296,7 +375,7 @@ function numToWords(n) {
   return u === 0 ? TENS[t] : `${TENS[t]} y ${UNITS[u]}`;
 }
 
-// Voces: preferir una voz femenina natural en español.
+// La voz del dispositivo es el respaldo: dice los nombres que no están grabados.
 let cachedVoices = [];
 try {
   cachedVoices = speechSynthesis.getVoices() || [];
@@ -305,44 +384,41 @@ try {
   };
 } catch (e) { /* sin síntesis de voz */ }
 
-const FEMALE_NAMES = ['Paulina', 'Mónica', 'Monica', 'Laura', 'Helena', 'Elvira', 'María', 'Maria',
-  'Marta', 'Carmen', 'Elena', 'Lucía', 'Lucia', 'Sara', 'Rosa', 'Juana', 'Isabela', 'Camila',
-  'Valentina', 'Ximena', 'Luciana', 'Fernanda', 'Milena', 'Penelope', 'Angélica', 'Angelica',
-  'Abril', 'Alma', 'Dulce', 'Sofía', 'Sofia', 'Emma', 'Victoria', 'Ana', 'Beatriz', 'Diana',
-  'Gloria', 'Inés', 'Irene', 'Natalia', 'Paola', 'Raquel', 'Silvia', 'Teresa', 'Verónica'];
+// Nombres de las voces en español de iPhone, Mac, Windows y Android. Al final, las que
+// suenan más artificiales.
+const DEVICE_VOICES = {
+  masculina: ['juan', 'carlos', 'diego', 'jorge', 'andres', 'raul', 'pablo', 'alvaro', 'gonzalo', 'tomas', 'enrique', 'miguel', 'eddy', 'reed', 'rocko', 'grandpa'],
+  femenina: ['paulina', 'soledad', 'francisca', 'angelica', 'isabela', 'marisol', 'jimena', 'ximena', 'sabina', 'dalia', 'salome', 'elena', 'monica', 'laura', 'helena', 'elvira', 'lucia', 'shelley', 'flo', 'sandy'],
+};
 
+// La que más se parezca a la que canta: mismo género y, si se puede, latina. `sure` dice si
+// se sabe el género; Android, por ejemplo, no lo informa.
 function pickVoice() {
+  const none = { voice: null, sure: false };
   try {
     const voices = cachedVoices.length ? cachedVoices : (speechSynthesis.getVoices() || []);
-    if (!voices.length) return null;
-    const clean = (name) => String(name || '').replace(/\s*\(.*?\)\s*/g, '').trim().toLowerCase();
-    const es = voices.filter((v) => /^es/i.test(v.lang));
-    // Preferir español de Latinoamérica; si no, cualquier español.
-    const latam = es.filter((v) => /es-(MX|US|419|CO|AR|CL|PE|EC|GT|CR|BO|PY|UY|VE|DO|SV|HN|NI|PA)/i.test(v.lang));
-    const pool = (latam.length ? latam : es).length ? (latam.length ? latam : es) : voices;
-    // 1) Nombre femenino conocido
-    for (const n of FEMALE_NAMES) {
-      const nl = n.toLowerCase();
-      const found = pool.find((v) => clean(v.name) === nl) || pool.find((v) => clean(v.name).includes(nl));
-      if (found) return found;
-    }
-    // 2) Cualquier voz marcada como femenina
-    const fem = pool.find((v) => /female|mujer|fem/i.test(v.name));
-    if (fem) return fem;
-    // 3) La primera voz en español que quede
-    return es[0] || voices[0] || null;
+    const spanish = voices.filter((v) => /^es/i.test(v.lang));
+    const latin = (v) => !/^es([-_]ES)?$/i.test(v.lang);
+    const pool = [...spanish.filter(latin), ...spanish.filter((v) => !latin(v))];
+    const words = (v) => String(v.name).toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '').split(' ');
+    const names = DEVICE_VOICES[voiceIsMale() ? 'masculina' : 'femenina'];
+    const natural = names.slice(0, names.indexOf(voiceIsMale() ? 'eddy' : 'shelley'));
+    const voice = pool.find((v) => words(v).some((w) => natural.includes(w)))
+      || pool.find((v) => words(v).some((w) => names.includes(w)));
+    if (voice) return { voice, sure: true };
+    return pool.length ? { voice: pool[0], sure: false } : none;
   } catch (e) {
-    return null;
+    return none;
   }
 }
 
 function speak(text, onStart, onEnd) {
   try {
     const u = new SpeechSynthesisUtterance(text);
-    const v = pickVoice();
-    u.lang = (v && v.lang) || 'es-ES';
-    if (v) u.voice = v;
-    u.pitch = 1.05; // tono ligeramente más alto (natural femenino)
+    const { voice, sure } = pickVoice();
+    u.lang = (voice && voice.lang) || 'es-MX';
+    if (voice) u.voice = voice;
+    u.pitch = !voiceIsMale() ? 1.05 : sure ? 0.95 : 0.7; // si no se sabe cuál es, que al menos suene grave
     u.rate = 0.92; // un poco más pausado y claro
     if (onStart) u.onstart = onStart;
     if (onEnd) u.onend = onEnd;
@@ -375,14 +451,26 @@ function getVoiceAudioEl() {
   return voiceAudioEl;
 }
 
-// "Desbloquear" el <audio> con el primer toque (respaldo; en iOS lo exige).
+// "Desbloquear" el <audio> con un toque (respaldo; en iOS lo exige).
 function unlockVoiceAudio() {
   if (voiceUnlocked) return;
-  voiceUnlocked = true;
   try {
     const audio = getVoiceAudioEl();
+    if (audio.src && !/silence/.test(audio.src)) return; // ya está diciendo algo
     audio.src = 'audio/silence.wav';
-    audio.play().then(() => { try { audio.pause(); } catch (e) { /* nada */ } }).catch(() => { /* nada */ });
+    audio.play().then(() => {
+      voiceUnlocked = true;
+      if (/silence/.test(audio.src)) audio.pause();
+    }).catch(() => { /* al próximo toque */ });
+  } catch (e) { /* nada */ }
+}
+
+// El navegador solo deja sonar tras un toque, y el iPhone vuelve a callar la página después
+// de una llamada o de cambiar de app: se reactiva con cualquier toque y al volver.
+function wakeAudio() {
+  try {
+    if (!audioCtx || audioCtx.state !== 'running') ensureAudio();
+    unlockVoiceAudio();
   } catch (e) { /* nada */ }
 }
 
@@ -425,7 +513,8 @@ async function playVoiceViaCtx(src, { onStart, onFail, onEnd, fits }) {
   const turn = ++voiceTurn;
   try {
     const ctx = ensureAudio();
-    if (ctx.state === 'suspended') await ctx.resume();
+    // Si no se deja reactivar, no se queda esperando: pasa al respaldo.
+    if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise((ok, no) => { setTimeout(no, 600); })]);
     const buf = await loadVoiceBuffer(src);
     if (turn !== voiceTurn || (fits && !fits(buf.duration))) return;
     stopCurrentVoice();
@@ -594,7 +683,7 @@ async function prefetchVoice() {
   const winners = state.room.players.map((p) => winnerClip(p.name)).filter(Boolean);
   const balls = Array.from({ length: 75 }, (_, i) => `ball-${i + 1}`);
   for (const key of ['casi-1', 'casi-2', 'gana-bingo', 'gana-linea', 'gana-empate', ...winners, ...balls]) {
-    if (voiceDir() !== dir || !state.isHost) return;
+    if (voiceDir() !== dir || !sings()) return;
     try { await fetchVoice(`audio/${dir}/${key}.mp3`); } catch (e) { return; }
   }
 }
@@ -645,11 +734,11 @@ function startBallSpin(ball, seq) {
         const wait = Math.max(0, 600 - (Date.now() - revealedAt));
         setTimeout(() => revealBall(seq), wait);
       };
-      // La voz de la balota solo suena en el dispositivo del cantor (el PC que dirige).
-      if (state.isHost) {
+      // La voz solo suena donde está prendida (de entrada, en el dispositivo del cantor).
+      if (sings()) {
         announceBall(ball, tryReveal);
       } else {
-        tryReveal(); // en los demás: mismo tiempo de revelado, pero sin voz
+        tryReveal(); // en los demás: se revela al mismo tiempo, pero sin voz
       }
       // Respaldo absoluto por si el dispositivo nunca avisa que empezó la voz.
       setTimeout(() => revealBall(seq), 1800);
@@ -722,14 +811,16 @@ function isLocalHost() {
     || /^192\.168\./.test(h) || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
 }
 
-// Dirección principal para compartir: el dominio público si entramos por internet,
-// o el nombre fácil (.local) en la red local.
+// Dirección para compartir: la pública si entramos por internet; en la red local, la
+// numérica, porque muchos Android no entienden el nombre "Bingo.local".
 function baseUrl() {
   if (!isLocalHost()) return location.origin;
-  if (serverInfo && serverInfo.localName && serverInfo.port) {
-    return `http://${serverInfo.localName}:${serverInfo.port}`;
-  }
-  return (serverInfo && serverInfo.urls && serverInfo.urls[0]) || '';
+  if (/^[\d.]+$/.test(location.hostname) && location.hostname !== '127.0.0.1') return location.origin;
+  if (!serverInfo) return '';
+  return (serverInfo.urls && serverInfo.urls[0]) || localNameUrl();
+}
+function localNameUrl() {
+  return serverInfo && serverInfo.localName ? `http://${serverInfo.localName}:${serverInfo.port}` : '';
 }
 
 // El generador de QR se carga solo cuando hace falta (no frena la carga inicial).
@@ -829,10 +920,8 @@ function renderLobby() {
   const showQr = !!base && state.isHost;
   $('qrWrap').classList.toggle('hidden', !showQr);
   if (showQr) renderQR(`${base}/?room=${r.id}`, 'qrBox');
-  // En red local ofrecemos la IP como alternativa; en la nube no tiene sentido.
-  const alt = isLocalHost() ? ((serverInfo && serverInfo.urls && serverInfo.urls[0]) || '') : '';
   setText('qrCaption', !showQr ? `Comparte el enlace o dicta el código ${r.id}.`
-    : alt && alt !== base ? `Que escaneen el código. Si no carga: ${alt}`
+    : isLocalHost() ? `Que escaneen el código, o escriban: ${base.replace('http://', '')}`
       : 'Que escaneen el código con la cámara, o envíales el enlace.');
 
   // Modo de juego: el cantor lo elige, los demás lo ven
@@ -842,7 +931,8 @@ function renderLobby() {
     : `<div class="mode-current">${patternSvg(mode)}<span>${mode.name}</span></div>`;
   setText('modeInfo', mode.desc);
 
-  // Voz de la narración: solo le interesa al cantor, porque suena en su dispositivo.
+  // Sonido de este dispositivo y, para el cantor, qué voz canta en la sala.
+  renderSound();
   $('voiceBox').classList.toggle('hidden', !state.isHost);
   if (state.isHost) {
     const vId = voiceDir();
@@ -898,9 +988,15 @@ function renderMyCards(hostOnly) {
   // Al jugador se le abren solos; al cantor no, que tiene más cosas que preparar.
   if (!box.dataset.cards) box.open = !state.isHost;
   box.dataset.cards = ids;
-  const head = CARD_COLS.map((l) => `<b class="${l.toLowerCase()}">${l}</b>`).join('');
   $('myCards').innerHTML = cards.map((card, i) =>
-    `<div class="mini-card" role="img" aria-label="Cartón ${i + 1}">${head}${card.cells.map((c) => `<span>${c.free ? '★' : c.num}</span>`).join('')}</div>`).join('');
+    miniCard(card.cells.map((c) => (c.free ? 0 : c.num)), `Cartón ${i + 1}`)).join('');
+}
+
+// Cartón en pequeño: sus 25 números (0 = GRATIS) y, si ganó, las casillas del premio.
+function miniCard(nums, label, win = []) {
+  const head = CARD_COLS.map((l) => `<b class="${l.toLowerCase()}">${l}</b>`).join('');
+  const cells = nums.map((n, i) => `<span${win.includes(i) ? ' class="win"' : ''}>${n || '★'}</span>`).join('');
+  return `<div class="mini-card" role="img" aria-label="${esc(label)}">${head}${cells}</div>`;
 }
 
 function winsBadge(p) { return p.wins ? `<b class="wins" title="Premios ganados">🏆${p.wins}</b>` : ''; }
@@ -976,6 +1072,19 @@ function renderGame() {
 
   // Acciones del cantor
   $('gameActions').classList.toggle('finished', finished);
+  $('gameActions').classList.toggle('auto', !!r.autoDraw && !finished); // salen solas: sobra "Sacar balota"
+  $('btnReset').innerHTML = finished ? 'Opciones' : `${icon('again')} Nueva ronda`;
+  renderSound();
+  // Se acabó la ronda: el cantor empieza otra desde el mismo cartel.
+  const again = finished && state.isHost;
+  $('winOverlay').classList.toggle('is-host-win', again);
+  $('winWait').classList.toggle('hidden', !finished || again);
+  const leader = r.players.find((p) => p.isHost);
+  setText('winWait', leader ? `${leader.name} empieza la próxima ronda.` : '');
+  $('btnAgain').classList.toggle('hidden', !again);
+  $('btnAgainNew').classList.toggle('hidden', !again);
+  $('btnWinClose').textContent = finished ? 'Cerrar' : 'Seguir';
+  $('btnWinClose').className = `btn ${again ? 'btn-soft' : 'btn-primary'}`;
   $('btnAuto').innerHTML = r.autoDraw
     ? `${icon('pause')} <span class="short">Pausa</span><span class="long">Pausar y sacar a mano</span>`
     : `${icon('play')} <span class="short">Auto</span><span class="long">Sorteo automático</span>`;
@@ -1095,8 +1204,12 @@ function renderWinnerStrip() {
   const strip = $('winnerStrip');
   const entries = Object.entries(state.room.winners || {}).filter(([, v]) => v && v.name);
   strip.classList.toggle('hidden', !entries.length);
-  strip.innerHTML = entries.map(([goal, v]) =>
-    `<span class="win-chip ${goal}">${icon('cup')} ${GOAL_LABEL[goal] || goal}: <strong>${esc(v.name)}</strong></span>`).join('');
+  const html = entries.map(([goal, v]) =>
+    `<button type="button" class="win-chip ${goal}" data-goal="${goal}" title="Ver el cartón ganador">${icon('cup')} ${GOAL_LABEL[goal] || goal}: <strong>${esc(v.name)}</strong></button>`).join('');
+  if (strip.dataset.html !== html) { // rehacerla en cada aviso perdería el toque en curso
+    strip.dataset.html = html;
+    strip.innerHTML = html;
+  }
 }
 
 const CARD_COLS = ['B', 'I', 'N', 'G', 'O'];
@@ -1221,6 +1334,8 @@ function rejoin(sess) {
     if (state.room) showView(state.room.state === 'lobby' ? 'lobby' : 'game');
     toast('✅ Estás de nuevo en tu sala.');
     render();
+    [...pendingMarks.keys()].forEach(sendMark); // lo que marcó mientras no había conexión
+    if (inGame() && sings()) prefetchVoice();
   });
 }
 
@@ -1229,6 +1344,7 @@ socket.on('connect', () => {
   // Tras un corte puede haber una versión nueva publicada: se vuelve a consultar.
   if (connectedBefore) loadServerInfo();
   connectedBefore = true;
+  if ($('toast')) $('toast').classList.remove('show'); // ya no aplica el "Conexión perdida"
   const sess = readSession();
   if (!sess) return;
   // Se abrió el enlace de OTRA sala: no arrastrar a la anterior. Si esa partida sigue
@@ -1252,11 +1368,11 @@ $('btnResume').addEventListener('click', () => {
 });
 
 socket.on('disconnect', () => {
-  toast('⚠️ Conexión perdida. Reconectando…');
+  toast('⚠️ Conexión perdida. Reconectando…', 60000); // se queda hasta que vuelva
 });
 
 socket.on('connect_error', () => {
-  toast('⚠️ No se puede conectar al servidor. Reintentando…');
+  toast('⚠️ No se puede conectar al servidor. Reintentando…', 60000);
 });
 
 // Avisos: alguien se desconecta/vuelve/sale, o cambia el cantor.
@@ -1303,12 +1419,14 @@ socket.on('roomUpdate', (data) => {
       $('confirmModal').classList.add('hidden');
       hideStartCard();
       state.nearGoal = null;
-      showView('lobby');
+      pendingMarks.clear();
+      // "Otra ronda" pasa por aquí solo para limpiar la anterior: la partida sigue enseguida.
+      if (!data.restarting) showView('lobby');
     } else {
       if (!state.announcedStart && data.ballSeq === 0) {
         state.announcedStart = true;
         showStartCard();
-        if (state.isHost) announceStart();
+        if (sings()) announceStart();
       }
       showView('game');
     }
@@ -1317,31 +1435,19 @@ socket.on('roomUpdate', (data) => {
   if (data.ballSeq < state.revealedSeq) state.revealedSeq = data.ballSeq;
   if (data.ballSeq < state.lastBallSeq) state.lastBallSeq = data.ballSeq;
   // En pausa ya no viene otra balota: el aviso que esperaba turno se puede decir.
-  if (state.isHost && data.state === 'playing' && !data.autoDraw && singing.until) {
+  if (data.state === 'playing' && !data.autoDraw && singing.until) {
     singing.until = 0;
-    if (singing.almost) announceAlmost();
+    if (singing.almost && sings()) announceAlmost();
   }
   if (!state.spinning) syncCardsCalled();
   render();
 });
 
 socket.on('yourCards', (data) => {
-  const newMarked = (data.marked || []).map((arr) => new Set(arr));
-  // Registrar las celdas recién marcadas para animarlas con un "pop".
-  let fresh = false;
-  if (state.cards.length === newMarked.length) {
-    newMarked.forEach((set, ci) => {
-      const old = state.marked[ci] || new Set();
-      set.forEach((idx) => {
-        if (old.has(idx)) return;
-        fresh = true;
-        state.markedFlash.set(ci + ':' + idx, Date.now());
-      });
-    });
-  }
-  if (fresh) { popSound(); buzz(18); }
   state.cards = data.cards || [];
-  state.marked = newMarked;
+  state.marked = (data.marked || []).map((arr) => new Set(arr));
+  // Lo que se acaba de tocar y el servidor aún no confirma se sigue viendo como quedó.
+  pendingMarks.forEach((marked, key) => setMark(key, marked));
   if (state.room) state.room.calledNumbers = data.calledNumbers || [];
   // El resaltado del cartón ganador se conserva durante toda la ronda.
   if (!state.spinning) syncCardsCalled();
@@ -1356,7 +1462,7 @@ socket.on('ballDrawn', (data) => {
   hideStartCard();
   // La voz suena cuando la balota deja de girar, y lo mismo hará la siguiente.
   singing.until = data.nextIn ? Date.now() + data.nextIn + SPIN_MS : 0;
-  if (state.isHost) fetchVoice(`audio/${voiceDir()}/ball-${data.ball.num}.mp3`); // lista para cuando deje de girar
+  if (sings()) fetchVoice(`audio/${voiceDir()}/ball-${data.ball.num}.mp3`); // lista para cuando deje de girar
   startBallSpin(data.ball, data.ballSeq);
 });
 
@@ -1366,30 +1472,47 @@ socket.on('winHighlight', (data) => {
   render();
 });
 
-socket.on('winner', (data) => {
-  const name = data.name; // con empate: "Ana y Luis"
-  const tie = (data.names || []).length > 1;
-  const win = GOAL_WIN[data.goal] || ['¡FELICIDADES!', 'ha ganado', 'han ganado'];
+// Cartel del premio, con el cartón ganador. Con empate, `name` es "Ana y Luis".
+let prizeShownAt = 0;
+function showPrize(goal, prize) {
+  const { name, pids = [], cards = [] } = prize;
+  const tie = (prize.names || []).length > 1;
+  const win = GOAL_WIN[goal] || ['¡FELICIDADES!', 'ha ganado', 'han ganado'];
   // A quien gana se le dice a él; a los demás, quién ganó.
   const me = state.room && state.room.players.find((p) => p.id === socket.id);
-  const mine = !!me && (data.pids || []).includes(me.pid);
+  const mine = !!me && pids.includes(me.pid);
   $('winTitle').textContent = tie ? `${win[0]} ¡EMPATE!` : win[0];
   $('winName').textContent = mine ? '¡Ganaste!' : `¡${name}!`;
   $('winText').textContent = !mine ? win[tie ? 2 : 1] : tie ? `Premio compartido: ${name}` : win[3];
+  $('winCards').innerHTML = cards.map((c) => {
+    const nums = c.cells.map((i) => c.nums[i]).filter(Boolean).join(', ');
+    return `<figure>${miniCard(c.nums, `Cartón de ${c.name}. Ganó con ${nums}`, c.cells)}${tie ? `<figcaption>${esc(c.name)}</figcaption>` : ''}</figure>`;
+  }).join('');
   $('winOverlay').classList.toggle('mine', mine);
+  $('winOverlay').classList.toggle('with-card', cards.length > 0);
+  prizeShownAt = Date.now();
   $('winOverlay').classList.remove('hidden');
+  return mine;
+}
+$('winnerStrip').addEventListener('click', (e) => {
+  const chip = e.target.closest('[data-goal]');
+  const prize = chip && state.room && state.room.winners[chip.dataset.goal];
+  if (prize) showPrize(chip.dataset.goal, prize);
+});
+
+socket.on('winner', (data) => {
+  const mine = showPrize(data.goal, data);
   hideStartCard();
   if ($('toast')) $('toast').classList.remove('show');
   fanfare();
   buzz(mine ? [80, 60, 80, 60, 200] : 60);
-  // La voz también suena solo en el dispositivo del cantor.
-  if (state.isHost) announceWin(data.goal, tie ? data.names : [name]);
+  if (sings()) announceWin(data.goal, data.names || [data.name]);
   celebrate();
 });
 
 // A alguien le falta un solo número: que toda la mesa lo sepa.
 socket.on('almost', (data) => {
-  if (state.isHost) announceAlmost();
+  if (sings()) announceAlmost();
   const me = state.room && state.room.players.find((p) => p.id === socket.id);
   if (!me || me.pid === data.pid) return; // lo mío ya se ve en la barra y en el cartón
   toast(`🔥 ¡A ${data.name} le falta 1! (${GOAL_LABEL[data.goal]})`);
@@ -1542,15 +1665,14 @@ function leaveRoomNow() {
   $('homeError').textContent = '';
   showView('home');
 }
-$('btnLeave').addEventListener('click', leaveRoomNow);
-// Salir también desde la partida (si no, un jugador reenganchado a una partida
-// en curso quedaba atrapado en la vista de juego sin forma de crear otra sala).
-$('btnLeaveGame').addEventListener('click', () => {
-  const msg = state.isHost
-    ? '¿Salir de la sala? Si eres el cantor, el rol pasará a otro jugador.'
-    : '¿Salir de la sala?';
-  if (window.confirm(msg)) leaveRoomNow();
-});
+// Siempre se pregunta: el botón queda junto al chat y es fácil tocarlo sin querer.
+function askLeave() {
+  const alone = !state.room || !state.room.players.some((p) => p.online !== false && p.id !== socket.id);
+  const what = !state.isHost ? '' : alone ? ' No hay nadie más conectado: la sala se cerrará.' : ' El mando pasará a otro jugador.';
+  if (window.confirm(`¿Salir de la sala?${what}`)) leaveRoomNow();
+}
+$('btnLeave').addEventListener('click', askLeave);
+$('btnLeaveGame').addEventListener('click', askLeave);
 
 // Quitar jugadores del lobby (solo el cantor).
 $('playerList').addEventListener('click', (e) => {
@@ -1635,6 +1757,7 @@ $('btnVoiceTest').addEventListener('click', previewVoice);
 $('btnDraw').addEventListener('click', () => {
   // Evita que un doble clic sortee dos balotas y se pierda la voz/animación de la primera.
   if (state.spinning || state.drawPending) return;
+  if (Date.now() - lastAutoTap < 700) return; // doble toque en "Pausa": este botón sale justo ahí
   state.drawPending = true;
   socket.emit('drawBall', {}, (resp) => {
     state.drawPending = false;
@@ -1669,29 +1792,42 @@ $('btnMore').addEventListener('click', () => {
   $('btnMore').setAttribute('aria-expanded', String(open));
 });
 
-$('btnReset').addEventListener('click', () => {
-  const shared = state.room && state.room.cardsPerPlayer;
-  setText('confirmNewTitle', shared ? 'Cartones nuevos' : 'Elegir de nuevo');
-  setText('confirmNewText', shared ? `Todos reciben ${cardsText(shared)} con otros números.` : 'Cada quien vuelve a escoger cuántos cartones quiere.');
-  $('confirmModal').classList.remove('hidden');
-});
-
-$('btnConfirmCancel').addEventListener('click', () => $('confirmModal').classList.add('hidden'));
-// "Elegir cartones de nuevo": reinicio completo (como antes).
-$('btnConfirmOk').addEventListener('click', () => {
+// --- Otra ronda ---
+// Empieza de una vez, sin volver a la sala de espera.
+let lastRoundTap = 0;
+function nextRound(keepCards) {
+  if (Date.now() - lastRoundTap < 1500) return; // doble toque
+  lastRoundTap = Date.now();
   $('confirmModal').classList.add('hidden');
-  socket.emit('resetGame', {}, (resp) => {
-    if (resp && !resp.ok) toast(resp.error || 'No se pudo reiniciar la ronda');
+  socket.emit('resetGame', { keepCards, start: true }, (resp) => {
+    if (!resp || !resp.ok || resp.error) toast((resp && resp.error) || 'No se pudo empezar otra ronda');
   });
-});
-// "Otra ronda con los mismos cartones": se conservan los cartones de todos.
-$('btnConfirmKeep').addEventListener('click', () => {
+}
+// El cartel sale de golpe: un toque que iba para el cartón no debe empezar otra ronda.
+const prizeSettled = () => Date.now() - prizeShownAt > 1200;
+$('btnAgain').addEventListener('click', () => { if (prizeSettled()) nextRound(true); });
+$('btnAgainNew').addEventListener('click', () => { if (prizeSettled()) nextRound(false); });
+$('btnNext').addEventListener('click', () => nextRound(true));
+
+$('btnReset').addEventListener('click', () => $('confirmModal').classList.remove('hidden'));
+$('btnConfirmCancel').addEventListener('click', () => $('confirmModal').classList.add('hidden'));
+$('btnConfirmKeep').addEventListener('click', () => nextRound(true));
+$('btnConfirmOk').addEventListener('click', () => nextRound(false));
+// Volver a la sala de espera, para cambiar el modo, la voz o cuántos cartones.
+$('btnConfirmLobby').addEventListener('click', () => {
   $('confirmModal').classList.add('hidden');
   socket.emit('resetGame', { keepCards: true }, (resp) => {
-    if (!resp || !resp.ok) return toast((resp && resp.error) || 'No se pudo reiniciar la ronda');
-    toast('🔁 Nueva ronda con los mismos cartones');
+    if (!resp || !resp.ok) toast((resp && resp.error) || 'No se pudo volver a la sala');
   });
 });
+
+// Sonido de este dispositivo
+$('btnSound').addEventListener('click', () => $('soundModal').classList.remove('hidden'));
+$('btnSoundClose').addEventListener('click', () => $('soundModal').classList.add('hidden'));
+document.querySelectorAll('.sound-select').forEach((box) => box.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-sound]');
+  if (btn) setSound(btn.dataset.sound);
+}));
 
 // El cantor abre las reacciones con 😀; los demás las tienen siempre a mano.
 function setReactOpen(open) {
@@ -1712,6 +1848,29 @@ $('reactBar').addEventListener('click', (e) => {
 // Un toque repetido sin querer (doble toque) no debe deshacer la marca recién puesta.
 const REPEAT_TAP_MS = 700;
 const lastTap = new Map(); // "cartón:casilla" -> momento del último toque aceptado
+
+// La marca se ve al tocar, sin esperar al servidor. Si él no la acepta, se deshace; y si no
+// hay conexión, se guarda y se envía al volver. Quién ganó lo sigue decidiendo el servidor.
+const pendingMarks = new Map(); // "cartón:casilla" -> cómo debe quedar
+function setMark(key, marked) {
+  const [ci, idx] = key.split(':').map(Number);
+  if (!state.marked[ci]) return;
+  if (marked) state.marked[ci].add(idx);
+  else state.marked[ci].delete(idx);
+}
+function sendMark(key) {
+  if (!socket.connected) return;
+  const marked = pendingMarks.get(key);
+  const [cardIndex, cellIndex] = key.split(':').map(Number);
+  socket.timeout(8000).emit('markCell', { cardIndex, cellIndex, marked }, (err, resp) => {
+    if (err || pendingMarks.get(key) !== marked) return; // se cortó, o la volvió a tocar
+    pendingMarks.delete(key);
+    if (resp.ok) return;
+    setMark(key, !marked);
+    render();
+    toast(resp.error);
+  });
+}
 
 $('cardThumbs').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-thumb]');
@@ -1741,9 +1900,15 @@ $('cardsArea').addEventListener('click', (e) => {
   if (now - (lastTap.get(key) || 0) < REPEAT_TAP_MS) return;
   lastTap.set(key, now);
   const marked = !(state.marked[ci] && state.marked[ci].has(idx));
-  socket.emit('markCell', { cardIndex: ci, cellIndex: idx, marked }, (resp) => {
-    if (!resp.ok) toast(resp.error);
-  });
+  pendingMarks.set(key, marked);
+  setMark(key, marked);
+  if (marked) {
+    state.markedFlash.set(key, now);
+    popSound();
+    buzz(18);
+  }
+  render();
+  sendMark(key);
 });
 
 // Historial
@@ -1757,16 +1922,18 @@ $('btnHistoryClose').addEventListener('click', () => $('historyModal').classList
 $('btnWinClose').addEventListener('click', () => $('winOverlay').classList.add('hidden'));
 
 // Cerrar overlays tocando fuera de la tarjeta
-['winOverlay', 'historyModal', 'confirmModal'].forEach((id) => {
+['winOverlay', 'historyModal', 'confirmModal', 'soundModal'].forEach((id) => {
   $(id).addEventListener('click', (e) => {
     if (e.target === $(id)) $(id).classList.add('hidden');
   });
 });
 
-// Desbloquear audio/voz con el primer toque (importante en iOS/Android)
-document.addEventListener('pointerdown', () => {
-  try { ensureAudio(); unlockVoiceAudio(); } catch (e) { /* nada */ }
-}, { once: true });
+// Audio y pantalla encendida dependen de los toques (iPhone y Android).
+['pointerdown', 'touchend', 'click', 'keydown'].forEach((type) => document.addEventListener(type, () => {
+  wakeAudio();
+  if (inGame()) requestWakeLock();
+  else if (!navigator.wakeLock) playAwakeVideo();
+}, { capture: true, passive: true }));
 
 // Inicial
 $('nameInput').value = localStorage.getItem('bingoName') || '';
@@ -1787,7 +1954,7 @@ function loadServerInfo() {
     const base = baseUrl();
     if (base) {
       const local = isLocalHost();
-      const alt = local && info.urls && info.urls[0] && info.urls[0] !== base ? ` · o ${info.urls[0]}` : '';
+      const alt = local && localNameUrl() !== base ? ` · en iPhone o Mac también ${localNameUrl()}` : '';
       setText('qrNetText', local ? 'En otro dispositivo de la misma red Wi‑Fi.' : 'En cualquier dispositivo con internet.');
       setText('serverHint', `${base}${alt}`);
       $('qrHomeWrap').classList.remove('hidden');
@@ -1966,6 +2133,7 @@ document.addEventListener('keydown', (e) => {
     $('winOverlay').classList.add('hidden');
     $('historyModal').classList.add('hidden');
     $('confirmModal').classList.add('hidden');
+    $('soundModal').classList.add('hidden');
     if (chatOpen) setChatOpen(false);
     return;
   }

@@ -13,6 +13,13 @@ afterEach(() => {
   assert.deepEqual(errors, [], 'la página no debe lanzar errores');
 });
 
+// Todas las clases por las que pasa un elemento, aunque duren un instante.
+function changes(page, el) {
+  const list = [];
+  new page.window.MutationObserver((all) => list.push(...all.map((m) => m.oldValue || '')))
+    .observe(el, { attributes: true, attributeOldValue: true, attributeFilter: ['class'] });
+  return list;
+}
 const calledCell = (page) => page.$('.cell.called');
 const nextBall = (page, n) => h.until(`se revela la balota ${n}`, () => page.text('#calledCount') === String(n));
 
@@ -172,12 +179,11 @@ test('ronda completa desde la página del cantor: crear, jugar y otra ronda', as
   await h.until('cambia el modo', () => page.$('#modeSelect .active').dataset.mode === 'esquinas');
   page.click('#btnStart');
   await h.until('empieza', () => page.view() === 'game' && page.$$('.cell').length === 50);
-  page.click('#btnAuto'); // a mano
-  await h.until('puede sacarlas', () => !page.$('#btnDraw').disabled);
+  await h.pausePage(page); // a mano
   page.click('#btnDraw');
   await nextBall(page, 1);
   page.click('#btnReset');
-  page.click('#btnConfirmKeep');
+  page.click('#btnConfirmLobby');
   await h.until('vuelve a la sala', () => page.view() === 'lobby');
   await h.until('conserva los cartones', () => /Se conservan/.test(page.text('#cardsSaved')));
   assert.equal(page.$('#cardCount .active').dataset.count, '2');
@@ -238,11 +244,13 @@ test('el cantor fija cuántos cartones lleva cada quien y a todos les llegan', a
 
   host.click('#btnStart');
   await h.until('ve sus 3 cartones', () => player.view() === 'game' && player.$$('.cell').length === 75);
+  const ids = () => player.$('#cardsArea').dataset.cards;
+  const old = ids();
   host.click('#btnReset');
-  assert.equal(host.text('#confirmNewText'), 'Todos reciben 3 cartones con otros números.');
   host.click('#btnConfirmOk');
-  await h.until('vuelven a la sala', () => player.view() === 'lobby' && host.view() === 'lobby');
-  assert.equal(player.text('#cardsSaved'), 'Juegas con 3 cartones, igual que todos.');
+  await h.until('cartones nuevos y sigue el juego', () => ids() && ids() !== old);
+  assert.equal(player.view(), 'game', 'sin pasar por la sala de espera');
+  assert.equal(player.$$('.cell').length, 75, 'la misma cantidad');
 });
 
 test('quien solo dirige ve el tablero y no le piden cartones', async () => {
@@ -270,4 +278,178 @@ test('la versión se ve en la portada y avisa cuando hay una más nueva', async 
   page.window.loadServerInfo();
   await h.until('ofrece actualizar', () => page.$('.app-version').classList.contains('stale'));
   assert.match(page.text('.app-version'), /versión nueva/i);
+});
+
+// Cantor en la página, con Ana conectada sin pantalla, jugando a cuatro esquinas.
+async function hosting({ setup } = {}) {
+  const page = track(await h.openPage('/', { name: 'Lucía', setup }));
+  page.click('#btnShowCreate');
+  page.click('#btnCreate');
+  await h.until('entra a su sala', () => page.view() === 'lobby');
+  const room = h.rooms.get(page.text('#lobbyCode'));
+  page.click('#modeSelect [data-mode="esquinas"]');
+  await h.until('cambia el modo', () => room.gameMode === 'esquinas');
+  const ana = await h.joinRoom(room.id, 'Ana');
+  page.click('#btnStart');
+  await h.until('empieza', () => page.view() === 'game');
+  return { page, room, ana, card: () => [...room.players.values()].find((p) => p.name === 'Ana').cards[0] };
+}
+const CORNERS = [0, 4, 20, 24];
+const win = async ({ page, room, ana, card }) => {
+  await h.until('la página terminó de girar', () => !page.window.eval('state.spinning'));
+  for (const n of h.numsOf(card(), CORNERS)) room.calledNumbers.push(n);
+  for (const i of CORNERS) await h.mark(ana, i);
+  await h.until('sale el cartel', () => page.visible('#winOverlay') && page.visible('#btnAgain'));
+};
+
+test('en automático la barra deja solo "Pausa"; en manual vuelve "Sacar balota"', async () => {
+  const { page, room } = await hosting();
+  assert.equal(page.$('#gameActions').classList.contains('auto'), true);
+  page.click('#btnAuto');
+  await h.until('queda en manual', () => !page.$('#btnDraw').disabled);
+  assert.equal(page.$('#gameActions').classList.contains('auto'), false);
+  page.click('#btnDraw'); // el segundo toque de un doble toque cae en "Sacar balota", que aparece ahí
+  await h.sleep(720);
+  assert.equal(room.calledNumbers.length, 0, 'no saca una balota sin querer');
+  page.click('#btnDraw');
+  await h.until('después sí', () => room.calledNumbers.length === 1);
+});
+
+test('todos ven el cartón ganador, y se puede volver a abrir', async () => {
+  const game = await hosting();
+  const { page, card } = game;
+  await win(game);
+  const nums = card().cells.map((c) => (c.free ? '★' : String(c.num)));
+  assert.deepEqual(page.$$('#winCards .mini-card span').map((x) => x.textContent), nums);
+  assert.deepEqual(page.$$('#winCards .win').map((x) => x.textContent), CORNERS.map((i) => nums[i]));
+  assert.equal(page.$('#winCards .mini-card').getAttribute('aria-label'), `Cartón de Ana. Ganó con ${CORNERS.map((i) => nums[i]).join(', ')}`);
+  page.click('#btnWinClose');
+  assert.equal(page.visible('#winOverlay'), false);
+  page.click('#winnerStrip [data-goal="esquinas"]');
+  assert.equal(page.visible('#winOverlay'), true);
+  assert.equal(page.$$('#winCards .win').length, 4);
+});
+
+test('"Otra ronda" empieza de una vez, para todos, y no por un toque sin querer', async () => {
+  const game = await hosting();
+  const { page, room, ana, card } = game;
+  const guest = track(await h.joinWithPage(room.id, 'Tía Eva')); // llegó tarde: mira
+  const states = [];
+  ana.socket.on('roomUpdate', (d) => states.push(d.state));
+  const lobby = changes(page, page.$('#view-lobby'));
+  await win(game);
+  await h.until('al jugador le sale el cartel', () => guest.visible('#winOverlay') && guest.visible('#winWait'));
+  assert.equal(guest.visible('#btnAgain'), false, 'solo la empieza el cantor');
+  assert.equal(guest.text('#winWait'), 'Lucía empieza la próxima ronda.');
+  assert.equal(page.visible('#winWait'), false);
+  const same = card();
+  page.click('#btnAgain');
+  await h.sleep(100);
+  assert.ok(room.winners.esquinas, 'recién salido el cartel no hace caso');
+  await h.sleep(1200);
+  page.click('#btnAgain');
+  page.click('#btnAgain');
+  await h.until('empieza otra', () => room.state === 'playing' && !room.winners.esquinas && room.autoDraw);
+  assert.equal(card(), same, 'con los mismos cartones');
+  await h.until('se quita el cartel', () => !page.visible('#winOverlay') && !guest.visible('#winOverlay'));
+  await h.until('explica cómo se gana', () => !page.$('#startCard').classList.contains('hidden'));
+  assert.equal(page.$$('.cell.marked').length, 0);
+  await h.until('quien miraba ya juega', () => guest.visible('#playerPanel') && guest.$$('.cell').length === 25);
+  assert.equal(states.filter((x) => x === 'lobby').length, 1, 'un doble toque no la empieza dos veces');
+  assert.equal(lobby.some((x) => x.includes('active')), false, 'no se ve pasar la sala de espera');
+});
+
+test('la marca se ve al tocar; si el servidor no la acepta se deshace', async () => {
+  const { host, page, room, me } = await playing();
+  await h.draw(host, room, [me.cards[0].cells[7].num, me.cards[0].cells[8].num]);
+  await h.until('se habilitan', () => page.$$('.cell.called').length === 2);
+  const [a, b] = page.$$('.cell.called');
+  a.click();
+  assert.equal(a.classList.contains('marked'), true, 'sin esperar la respuesta');
+  b.click(); // la respuesta de la primera llega sin la segunda: no debe parpadear
+  const seen = changes(page, b);
+  await h.until('llegan las dos', () => me.marked[0].size === 2);
+  await h.sleep(100);
+  assert.equal(b.classList.contains('marked'), true);
+  assert.equal(seen.some((x) => !x.includes('marked')), false);
+
+  room.calledNumbers = []; // el servidor ya no la acepta
+  const c = page.$('.cell[data-cell="9"]');
+  page.window.eval(`state.cardsCalled.add(${me.cards[0].cells[9].num})`);
+  c.click();
+  assert.equal(c.classList.contains('marked'), true);
+  await h.until('se deshace', () => !c.classList.contains('marked'));
+  assert.match(page.text('#toast'), /todavía no ha salido/);
+});
+
+test('lo que se marca sin conexión llega al volver', async () => {
+  const { host, page, room, me } = await playing();
+  await h.draw(host, room, [me.cards[0].cells[7].num]);
+  const cell = await h.until('se habilita', () => calledCell(page));
+  page.window.eval('socket.io.engine.close()');
+  await h.until('avisa que se cortó', () => /Conexión perdida/.test(page.text('#toast')));
+  cell.click();
+  assert.equal(cell.classList.contains('marked'), true);
+  assert.equal(me.marked[0].has(7), false);
+  await h.until('vuelve y la envía', () => me.marked[0].has(7), 9000);
+  assert.equal(page.$('.cell[data-cell="7"]').classList.contains('marked'), true);
+});
+
+test('salir siempre pregunta, también en la sala de espera', async () => {
+  const asked = [];
+  let answer = false;
+  const page = track(await h.openPage('/', { name: 'Lucía', setup: (w) => { w.confirm = (m) => { asked.push(m); return answer; }; } }));
+  page.click('#btnShowCreate');
+  page.click('#btnCreate');
+  await h.until('entra a su sala', () => page.view() === 'lobby');
+  page.click('#btnLeave');
+  assert.equal(page.view(), 'lobby', 'si dice que no, se queda');
+  await h.joinRoom(page.text('#lobbyCode'), 'Ana');
+  await h.until('llega Ana', () => page.text('#playerCount') === '2');
+  answer = true;
+  page.click('#btnLeave');
+  assert.equal(page.view(), 'home');
+  assert.match(asked[0], /la sala se cerrará/);
+  assert.match(asked[1], /El mando pasará a otro jugador/);
+});
+
+test('el QR y el enlace llevan la dirección numérica, no "Bingo.local"', async () => {
+  const page = track(await h.openPage('/'));
+  const url = (host, info) => { page.window.eval(`serverInfo = ${JSON.stringify(info)}`); return page.window.eval(`(${page.window.baseUrl.toString().replaceAll('location.hostname', '"' + host + '"').replaceAll('isLocalHost()', 'true').replaceAll('location.origin', '"http://' + host + ':3000"')})()`); };
+  const info = { localName: 'Bingo.local', port: 3000, urls: ['http://192.168.1.5:3000'] };
+  assert.equal(url('localhost', info), 'http://192.168.1.5:3000');
+  assert.equal(url('Bingo.local', info), 'http://192.168.1.5:3000');
+  assert.equal(url('127.0.0.1', info), 'http://192.168.1.5:3000');
+  assert.equal(url('192.168.1.9', info), 'http://192.168.1.9:3000', 'si ya se entró por una, es la que sirve');
+  assert.equal(url('localhost', { ...info, urls: [] }), 'http://Bingo.local:3000', 'sin red, la que haya');
+});
+
+test('sin HTTPS la pantalla se mantiene encendida con un video, solo durante la partida', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  assert.ok(fs.statSync(path.join(__dirname, '../public/audio/despierta.mp4')).size < 5000);
+  const calls = [];
+  const setup = (w) => {
+    w.HTMLMediaElement.prototype.play = function play() { if (this.tagName === 'VIDEO') calls.push('corre'); return Promise.resolve(); };
+    w.HTMLMediaElement.prototype.pause = function pause() { if (this.tagName === 'VIDEO') calls.push('para'); };
+  };
+  const { page } = await hosting({ setup });
+  const video = page.$('video.awake-video');
+  assert.equal(video.loop, false, 'Safari no cuenta los que se repiten');
+  assert.equal(video.muted, false, 'ni Chrome los silenciados');
+  await h.sleep(50);
+  assert.equal(calls.at(-1), 'corre');
+  page.click('#btnReset');
+  page.click('#btnConfirmLobby');
+  await h.until('vuelve a la sala', () => page.view() === 'lobby');
+  await h.sleep(50);
+  assert.equal(calls.at(-1), 'para');
+});
+
+test('con HTTPS se usa el bloqueo de pantalla del navegador, sin video', async () => {
+  let held = 0;
+  const wakeLock = { request: async () => { held++; return { addEventListener() {}, release() { held--; } }; } };
+  const { page } = await hosting({ setup: (w) => Object.defineProperty(w.navigator, 'wakeLock', { value: wakeLock }) });
+  await h.until('la mantiene', () => held === 1);
+  assert.equal(page.$('video.awake-video'), null);
 });
