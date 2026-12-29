@@ -27,7 +27,7 @@ Abre **https://bingo-familiar-co.onrender.com** en el PC del cantor y en los cel
 
 ### 🏷️ ¿Qué versión está publicada?
 
-En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.7.0 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
+En la portada y en la sala, abajo, aparece por ejemplo **Versión 1.7.1 · 94b5c94 · 28/12/2026**: número de versión, commit publicado y fecha de ese commit.
 
 - **Comprobar un despliegue:** el código del commit debe ser el mismo del último commit en GitHub (`git log -1 --format=%h`). Si no coincide, falta el *Manual Deploy* o todavía no termina.
 - Si un dispositivo tiene abierta una versión anterior, ahí mismo dice **"Hay una versión nueva. Toca para actualizar."**
@@ -190,6 +190,8 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = pausa / automático · `Esc` = cerrar modales/chat.
 - 📱 **PWA**: `manifest.webmanifest` + iconos 192/512 + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
 - 🎨 **Sus colores en cualquier celular**: la página declara que sirve en claro y en oscuro (`color-scheme`), para que el modo oscuro de Android no la recoloree. Si aun así Samsung Internet la oscurece, en sus ajustes, en *Labs*, está la opción de usar el tema oscuro del propio sitio (*Use website dark theme*).
+- 🟰 **Se ve igual en iPhone, Android y TV**: la letra va con la app (*Figtree*, `public/fonts/`) y los emojis, las banderas y la estrella del cartón son dibujos propios (`public/comun/dibujos.js`), porque cada celular trae los suyos. Las preguntas ("¿Salir de la sala?") también son de la app y no del navegador. Lo único distinto: el botón de pantalla completa sale en Android, porque el iPhone no lo permite. Un emoji nuevo en la app necesita su dibujo (hay una prueba que lo revisa).
+- 🗂️ **La sala en dos pestañas**: cada QR que se escanea abre otra. Son la misma persona en las dos, y solo queda desconectada al cerrar la última.
 - 📐 **Barras de Android**: en Android la página no se dibuja debajo de la barra de la hora ni la de los botones; si algún navegador igual la tapa sin avisar, la app deja el espacio (`fitSystemBars`).
 - 📋 Historial de balotas, pantalla completa, copiar código, QR, confeti, fanfarria.
 - ⚡ Rendimiento: gzip/Brotli, caché inmutable con versión (`?v=`), CSS inline, SVG favicon, qrcode en `requestIdleCallback`, ETag 304.
@@ -240,7 +242,8 @@ public/index.html         Interfaz (HTML; el CSS se incrusta al servirla)
 public/style.css          Estilos (+ style.min.css)
 public/app.js             Lógica del cliente (+ app.min.js)
 public/tv.html, tv.css, tv.js  La TV: página aparte y liviana (+ tv.min.css, tv.min.js)
-public/comun/             Lo que comparten el celular y la TV: juego.js (modos y reglas), voz.js, pantalla.js
+public/comun/             Lo que comparten el celular y la TV: juego.js (modos y reglas), voz.js, pantalla.js, dibujos.js
+public/fonts/              La letra de la app (Figtree, licencia libre OFL)
 public/audio/<voz>/       488 grabaciones por voz, 8 voces
 public/audio/despierta.mp4  Video sin sonido que mantiene la pantalla encendida sin HTTPS
 public/vendor/            socket.io.min.js · qrcode.min.js
@@ -265,7 +268,7 @@ package.json              Versión, dependencias y scripts (start, build, test)
 
 ### Pruebas
 
-`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, otra ronda, cartón ganador, sonido por dispositivo, marcas sin conexión, pantalla encendida, voces, audio trabado, colores y barras de Android, entrar con la partida empezada, la TV, y la versión. Tarda alrededor de un minuto. Conviene correrlas antes de cada `git push`.
+`npm test` levanta el servidor real en un puerto libre (no toca el de la partida) y comprueba la misma cantidad de cartones para todos, empates, toques repetidos, enlaces e invitaciones, espectadores, cambio de cantor, sorteo sin nadie conectado, limpieza de salas, cartones grandes, aviso de "te falta 1", reacciones, marcador, otra ronda, cartón ganador, sonido por dispositivo, marcas sin conexión, pantalla encendida, voces, audio trabado, colores y barras de Android, entrar con la partida empezada, la sala en dos pestañas, que se vea igual en iPhone y Android, la TV, y la versión. Tarda alrededor de un minuto. Conviene correrlas antes de cada `git push`.
 
 ### API de eventos (Socket.IO, resumen)
 

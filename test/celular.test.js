@@ -139,6 +139,28 @@ test('una reacción vuela en la pantalla de todos y no ensucia el chat', async (
   assert.equal((await host.send('react', { emoji: '👏' })).ok, false, 'no se puede inundar la pantalla');
 });
 
+test('cada pantalla empieza desde arriba, también en Safari; si la mueve la persona, no', async () => {
+  const page = track(await h.openPage('/', { name: 'Lucía' }));
+  const w = page.window;
+  let y = 21; // la portada quedó bajada
+  const moves = [];
+  Object.defineProperty(w, 'scrollY', { get: () => y, configurable: true });
+  w.scrollTo = (left, top) => { y = top; moves.push(top); };
+  page.click('#btnShowCreate');
+  page.click('#btnCreate');
+  await h.until('entra a su sala', () => page.view() === 'lobby');
+  assert.deepEqual(moves, [0]);
+  await h.until('la mueve un píxel y vuelve', () => moves.length === 3);
+  assert.deepEqual(moves, [0, 1, 0]);
+
+  y = 300; // bajó a escoger el modo y comienza
+  page.click('#btnStart');
+  await h.until('empieza', () => page.view() === 'game');
+  w.dispatchEvent(new w.Event('touchstart'));
+  await h.sleep(450);
+  assert.deepEqual(moves, [0, 1, 0, 0], 'si ya la está tocando, no se mueve sola');
+});
+
 test('en la sala cada quien ve sus cartones y puede cambiarlos', async () => {
   const host = await h.createRoom('Lucía', { cards: 2, play: false });
   const page = track(await h.joinWithPage(host.roomId, 'Mateo'));

@@ -154,7 +154,6 @@ async function openDom(path, { session, name = 'Mateo', sound, store = {}, setup
       w.localStorage.setItem('bingoName', name);
       Object.entries(store).forEach(([k, v]) => w.localStorage.setItem(k, v));
       if (session) w.localStorage.setItem('bingoSession_v1', JSON.stringify(session));
-      w.confirm = () => true;
       setup(w);
     },
   });

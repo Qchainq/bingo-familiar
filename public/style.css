@@ -6,6 +6,12 @@
    impreso y marcas de tinta que dejan ver el número.
    ========================================================================== */
 
+/* La misma letra en todos: la de Apple no existe en Android ni en las TV */
+@font-face {
+  font-family: Figtree; font-weight: 300 900; font-display: swap;
+  src: url(fonts/figtree.woff2?v=__V__) format("woff2");
+}
+
 :root {
   color-scheme: light dark; /* sus colores sirven con el celular en claro o en oscuro: que no los cambie */
   /* Sala */
@@ -55,7 +61,7 @@
 html { background: var(--night); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 body {
-  font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: Figtree, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: #fff;
   min-height: 100vh;
   min-height: 100dvh;
@@ -70,6 +76,11 @@ body::before {
 }
 
 button, input { font: inherit; color: inherit; }
+/* Emojis dibujados por la app (comun/dibujos.js); el de verdad queda oculto para los lectores de pantalla */
+.emo { position: relative; display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -.27em; }
+.emo svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.emo bingo-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); font-size: 1px; }
+.cell .emo, .mini-card .emo { width: 1em; height: 1em; vertical-align: 0; }
 button { touch-action: manipulation; cursor: pointer; border: 0; background: none; }
 button:disabled { cursor: not-allowed; }
 :focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
@@ -646,14 +657,17 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .steps li { position: relative; padding: 8px 0 8px 40px; font-size: 16px; line-height: 1.35; counter-increment: step; }
 .steps li::before { content: counter(step); position: absolute; left: 0; top: 6px; width: 27px; height: 27px; border-radius: 50%; background: var(--ink); color: #fff; display: grid; place-items: center; font-size: 15px; font-weight: 900; }
 .steps b { overflow-wrap: anywhere; }
-/* Un solo campo que se ve como cuatro casillas: cada letra ocupa el ancho de una (56 + 8 px) */
-.tv-code {
-  display: block; width: 278px; height: 64px; margin: 10px auto 14px; padding: 0 0 0 calc((56px - 1ch) / 2);
-  position: relative; left: 15px; border: 0; border-radius: 14px; outline: none;
-  font: 900 32px/64px ui-monospace, Menlo, "Roboto Mono", Consolas, monospace; letter-spacing: calc(64px - 1ch); text-transform: uppercase; color: var(--ink);
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='64'%3E%3Cg fill='%23f2eefb' stroke='%23dcd4ee' stroke-width='2'%3E%3Crect x='1' y='1' width='54' height='62' rx='13'/%3E%3Crect x='65' y='1' width='54' height='62' rx='13'/%3E%3Crect x='129' y='1' width='54' height='62' rx='13'/%3E%3Crect x='193' y='1' width='54' height='62' rx='13'/%3E%3C/g%3E%3C/svg%3E") no-repeat;
-}
-.tv-code:focus { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='64'%3E%3Cg fill='%23fff' stroke='%232160dd' stroke-width='2.5'%3E%3Crect x='2' y='2' width='52' height='60' rx='12'/%3E%3Crect x='66' y='2' width='52' height='60' rx='12'/%3E%3Crect x='130' y='2' width='52' height='60' rx='12'/%3E%3Crect x='194' y='2' width='52' height='60' rx='12'/%3E%3C/g%3E%3C/svg%3E"); }
+/* Cuatro casillas dibujadas, con el campo de verdad encima y transparente */
+.tv-code { position: relative; width: 248px; height: 64px; margin: 10px auto 14px; }
+.tv-code span { display: grid; grid-template-columns: repeat(4, 56px); gap: 8px; height: 100%; }
+.tv-code b { display: grid; place-items: center; border-radius: 14px; background: var(--paper-2); box-shadow: inset 0 0 0 2px var(--line); font-size: 32px; font-weight: 900; text-transform: uppercase; }
+.tv-code input { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; font-size: 16px; }
+.tv-code:focus-within b { background: #fff; }
+.tv-code:focus-within .now { box-shadow: inset 0 0 0 3px #2160dd; }
+.ask-card { outline: none; }
+.ask-card h2 { font-size: 21px; }
+.ask-card p { margin: 8px 0 18px; font-size: 16px; line-height: 1.4; color: var(--ink-2); }
+.ask-card .btn + .btn { margin-top: 10px; }
 /* Celular acostado: a dos columnas, para que los botones queden a la vista */
 @media (max-width: 999px) and (max-height: 520px) and (orientation: landscape) {
   #inviteModal .overlay-card, #tvModal .overlay-card { max-width: 700px; padding-top: 14px; }
@@ -678,6 +692,7 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
   font-size: 15px; font-weight: 700; line-height: 1.35; text-align: center;
   transition: opacity .18s ease, transform .18s ease;
 }
+#toast .emo { margin-right: 2px; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 .confetti-piece {

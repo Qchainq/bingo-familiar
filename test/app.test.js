@@ -1,6 +1,8 @@
 // La página real, en un navegador simulado, contra el servidor real.
 const { test, before, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const h = require('./helpers.js');
 
 let opened = [];
@@ -428,21 +430,66 @@ test('lo que se marca sin conexión llega al volver', async () => {
 });
 
 test('salir siempre pregunta, también en la sala de espera', async () => {
-  const asked = [];
-  let answer = false;
-  const page = track(await h.openPage('/', { name: 'Lucía', setup: (w) => { w.confirm = (m) => { asked.push(m); return answer; }; } }));
+  const page = track(await h.openPage('/', { name: 'Lucía' }));
   page.click('#btnShowCreate');
   page.click('#btnCreate');
   await h.until('entra a su sala', () => page.view() === 'lobby');
   page.click('#btnLeave');
-  assert.equal(page.view(), 'lobby', 'si dice que no, se queda');
+  assert.equal(page.visible('#askModal'), true);
+  assert.equal(page.window.document.activeElement.id, 'askCard', 'ningún botón sale marcado');
+  assert.match(page.text('#askText'), /la sala se cerrará/);
+  page.click('#btnAskNo');
+  assert.deepEqual([page.view(), page.visible('#askModal')], ['lobby', false], 'si dice que no, se queda');
   await h.joinRoom(page.text('#lobbyCode'), 'Ana');
   await h.until('llega Ana', () => page.text('#playerCount') === '2');
-  answer = true;
   page.click('#btnLeave');
+  assert.match(page.text('#askText'), /El mando pasará a otro jugador/);
+  assert.equal(page.view(), 'lobby', 'todavía no se ha ido');
+  page.click('#btnAskYes');
   assert.equal(page.view(), 'home');
-  assert.match(asked[0], /la sala se cerrará/);
-  assert.match(asked[1], /El mando pasará a otro jugador/);
+});
+
+test('quitar a alguien también pregunta con la hoja de la app', async () => {
+  const page = track(await h.openPage('/', { name: 'Lucía' }));
+  page.click('#btnShowCreate');
+  page.click('#btnCreate');
+  await h.until('entra a su sala', () => page.view() === 'lobby');
+  const ana = await h.joinRoom(page.text('#lobbyCode'), 'Ana <b>');
+  await h.until('llega Ana', () => page.$('.kick-btn'));
+  page.click('.kick-btn');
+  assert.equal(page.text('#askTitle'), '¿Quitar a Ana <b>?');
+  await h.sleep(80);
+  assert.equal(page.text('#playerCount'), '2', 'sin confirmar no la quita');
+  page.click('#btnAskYes');
+  await h.until('sale', () => page.text('#playerCount') === '1' && /Ana <b> salió/.test(page.text('#toast')));
+  assert.equal(page.$('#toast b'), null, 'el nombre va como texto');
+  ana.socket.disconnect();
+});
+
+test('se ve igual en iPhone y en Android: letra propia y emojis dibujados', async () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '../public', f), 'utf8');
+  for (const page of ['/', '/tv']) {
+    const html = await (await fetch(h.baseUrl() + page)).text();
+    const font = html.match(/<link rel="preload" href="(fonts\/figtree\.woff2\?v=[a-z0-9]+)"/)[1];
+    assert.equal(html.split(font).length, 3, `${page}: la que se adelanta es la misma que usa el estilo`);
+    assert.equal((await fetch(`${h.baseUrl()}/${font}`)).status, 200);
+    assert.match(html, /body\{font-family:Figtree,/);
+  }
+  for (const f of ['app.js', 'tv.js']) assert.doesNotMatch(read(f), /window\.(confirm|alert|prompt)\(/, `${f}: sin ventanas del navegador`);
+
+  // Ningún emoji fijo de la app puede quedarse sin dibujo.
+  const { draw } = await import(`data:text/javascript;base64,${Buffer.from(read('comun/dibujos.js')).toString('base64')}`);
+  const drawn = (text) => draw(text).replace(/<bingo-emo.*?<\/bingo-emo>/gs, '');
+  const emoji = /[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  const used = ['app.js', 'tv.js', 'index.html', 'tv.html', 'comun/voz.js'].flatMap((f) => read(f).split('\n').filter((l) => !/^\s*\/\//.test(l) && !l.includes('Únete a mi Bingo')));
+  assert.deepEqual(used.filter((l) => emoji.test(drawn(l))), []);
+
+  const page = track(await h.openPage('/', { name: 'Lucía' }));
+  for (const b of page.$$('#btnReact, [data-emoji], [data-react]')) if (emoji.test(b.textContent)) assert.ok(b.querySelector('.emo svg'), b.outerHTML);
+  page.click('#btnShowCreate');
+  page.click('#btnCreate');
+  await h.until('entra a su sala', () => page.view() === 'lobby');
+  assert.equal(page.$$('.voice-opt .emo svg').length, 8);
 });
 
 test('el QR y el enlace llevan la dirección numérica, no "Bingo.local"', async () => {

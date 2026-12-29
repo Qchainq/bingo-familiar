@@ -2,6 +2,7 @@ import {
   ALL_CELLS, AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS_CLIENT, SPIN_MS,
   baseUrl, esc, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg,
 } from './comun/juego.js';
+import { draw } from './comun/dibujos.js';
 import { keepAwakeWhile, playAwakeVideo, releaseWakeLock, requestWakeLock } from './comun/pantalla.js';
 import {
   VOICES, almostSound, announceAlmost, announceBall, announceStart, announceWin, audioCtx, chime, fanfare, fetchVoice,
@@ -18,6 +19,7 @@ const socket = io({ transports: ['websocket', 'polling'], tryAllTransports: true
 const state = {
   roomId: null,
   playerKey: null,
+  pid: null, // quién soy en la lista de jugadores
   isHost: false,
   directOnly: false, // el creador puede elegir "solo dirigir" (sin cartones)
   spectator: false, // está mirando la partida sin jugar (entró cuando ya había empezado)
@@ -114,6 +116,7 @@ function clearInvite() {
 function resetLocal() {
   state.roomId = null;
   state.playerKey = null;
+  state.pid = null;
   state.isHost = false;
   state.directOnly = false;
   state.spectator = false;
@@ -148,10 +151,26 @@ document.addEventListener('visibilitychange', () => {
   if (inGame()) requestWakeLock();
 });
 
+// Cada pantalla empieza desde arriba. Si la anterior estaba bajada, Safari de iPhone vuelve a mostrar la
+// página corrida un instante después, aunque diga que está arriba, y corta la barra: solo la suelta
+// si se mueve de verdad (un píxel y de vuelta). Si la persona ya la está moviendo, no se toca.
+let topTimer = null;
+function goTop() {
+  const moved = window.scrollY > 0;
+  window.scrollTo(0, 0);
+  clearTimeout(topTimer);
+  if (!moved) return;
+  topTimer = setTimeout(() => {
+    window.scrollTo(0, 1);
+    topTimer = setTimeout(() => window.scrollTo(0, 0), 50);
+  }, 350);
+}
+['touchstart', 'wheel', 'keydown'].forEach((e) => window.addEventListener(e, () => clearTimeout(topTimer), { passive: true }));
+
 function showView(name) {
   const changed = !$('view-' + name).classList.contains('active');
   ['home', 'lobby', 'game'].forEach((v) => $('view-' + v).classList.toggle('active', v === name));
-  if (changed) window.scrollTo(0, 0); // cada pantalla empieza desde arriba
+  if (changed) goTop();
   if (name === 'game') requestWakeLock();
   else releaseWakeLock();
 }
@@ -163,7 +182,7 @@ function toast(msg, ms = 2600) {
     t.id = 'toast';
     document.body.appendChild(t);
   }
-  t.textContent = msg;
+  t.innerHTML = draw(esc(msg));
   t.classList.add('show');
   clearTimeout(t._timer);
   t._timer = setTimeout(() => t.classList.remove('show'), ms);
@@ -415,9 +434,12 @@ function playersInGame(room) {
   return room.players.filter((p) => !(p.isHost && p.directOnly));
 }
 
+// Me reconozco por mi puesto y no por la conexión: con la sala abierta en dos pestañas hay dos.
+const isMe = (p) => (state.pid ? p.pid === state.pid : p.id === socket.id);
+const myself = () => state.room && state.room.players.find(isMe);
+
 function refreshMyRole() {
-  if (!state.room || !socket.id) return;
-  const me = state.room.players.find((p) => p.id === socket.id);
+  const me = myself();
   if (me) { state.isHost = !!me.isHost; state.spectator = !!me.spectator; }
 }
 
@@ -472,7 +494,7 @@ function renderLobby() {
     const vId = voiceDir();
     const box = $('voiceSelect');
     if (!box.children.length) {
-      box.innerHTML = VOICES.map((v) => `<button type="button" class="voice-opt" data-voice="${v.id}"><strong>${v.flag} ${v.name}</strong><small>${v.desc}</small></button>`).join('');
+      box.innerHTML = VOICES.map((v) => `<button type="button" class="voice-opt" data-voice="${v.id}"><strong>${draw(v.flag)} ${v.name}</strong><small>${v.desc}</small></button>`).join('');
     }
     [...box.children].forEach((b) => {
       const on = b.dataset.voice === vId;
@@ -485,7 +507,7 @@ function renderLobby() {
 
   // Mis cartones: la confirmación sale del estado de la sala, así no se borra
   // cuando entra alguien o cambia el modo.
-  const me = r.players.find((p) => p.id === socket.id);
+  const me = myself();
   const mine = me ? me.cardCount : 0;
   const hostOnly = state.isHost && state.directOnly;
   const shared = r.cardsPerPlayer || 0; // cantidad fijada para todos; 0 = cada quien elige
@@ -529,11 +551,11 @@ function renderMyCards(hostOnly) {
 // Cartón en pequeño: sus 25 números (0 = GRATIS) y, si ganó, las casillas del premio.
 function miniCard(nums, label, win = []) {
   const head = LETTERS.map((l) => `<b class="${l.toLowerCase()}">${l}</b>`).join('');
-  const cells = nums.map((n, i) => `<span${win.includes(i) ? ' class="win"' : ''}>${n || '★'}</span>`).join('');
+  const cells = nums.map((n, i) => `<span${win.includes(i) ? ' class="win"' : ''}>${n || draw('★')}</span>`).join('');
   return `<div class="mini-card" role="img" aria-label="${esc(label)}">${head}${cells}</div>`;
 }
 
-function winsBadge(p) { return p.wins ? `<b class="wins" title="Premios ganados">🏆${p.wins}</b>` : ''; }
+function winsBadge(p) { return p.wins ? `<b class="wins" title="Premios ganados">${draw('🏆')}${p.wins}</b>` : ''; }
 
 function cardsText(n) { return `${n} ${n === 1 ? 'cartón' : 'cartones'}`; }
 
@@ -596,7 +618,7 @@ function renderGame() {
   setText('winStats', roundStatsLine());
   const board = r.players.filter((p) => p.wins).sort((x, y) => y.wins - x.wins);
   $('winBoard').classList.toggle('hidden', board.reduce((n, p) => n + p.wins, 0) < 2);
-  setText('winBoard', `🏆 ${board.slice(0, 4).map((p) => `${p.name} ${p.wins}`).join(' · ')}`);
+  $('winBoard').innerHTML = `${draw('🏆')} ${board.slice(0, 4).map((p) => `${esc(p.name)} ${p.wins}`).join(' · ')}`;
   $('infoProgressFill').style.width = `${(called.length / 75) * 100}%`;
   $('recentBalls').innerHTML = called.length
     ? called.slice(-5).reverse().map(ballHtml).join('')
@@ -774,7 +796,7 @@ function buildCards(area) {
   const header = LETTERS.map((l) => `<span class="${l.toLowerCase()}">${l}</span>`).join('');
   area.innerHTML = state.cards.map((card, ci) => {
     const cells = card.cells.map((cell, idx) =>
-      `<button type="button" class="cell" data-card="${ci}" data-cell="${idx}"${cell.free ? ' aria-label="Gratis" tabindex="-1"' : ''}>${cell.free ? '★' : cell.num}</button>`).join('');
+      `<button type="button" class="cell" data-card="${ci}" data-cell="${idx}"${cell.free ? ' aria-label="Gratis" tabindex="-1"' : ''}>${cell.free ? draw('★') : cell.num}</button>`).join('');
     return `<div class="bingo-card"><div class="bingo-card-header">${header}</div><div class="bingo-grid">${cells}</div></div>`;
   }).join('');
 }
@@ -868,6 +890,7 @@ function rejoin(sess) {
     }
     state.roomId = resp.roomId;
     state.playerKey = resp.key;
+    state.pid = resp.pid;
     state.isHost = !!resp.isHost;
     state.directOnly = !!resp.directOnly;
     state.spectator = !!resp.spectator;
@@ -929,10 +952,10 @@ function notifyRoster(data) {
   if (lastRoster) {
     for (const [pid, p] of cur) {
       const old = lastRoster.get(pid);
-      if (!old && data.state === 'playing' && p.id !== socket.id) toast(`👋 ${p.name} entró a la partida`);
+      if (!old && data.state === 'playing' && !isMe(p)) toast(`👋 ${p.name} entró a la partida`);
       if (!old) continue;
       if (old.online && !p.online) toast(`⚠️ ${p.name} se desconectó`);
-      if (!old.online && p.online && p.id !== socket.id) toast(`↩️ ${p.name} volvió`);
+      if (!old.online && p.online && !isMe(p)) toast(`↩️ ${p.name} volvió`);
     }
     for (const [pid, old] of lastRoster) {
       if (!cur.has(pid)) toast(`👋 ${old.name} salió de la sala`);
@@ -969,7 +992,7 @@ socket.on('roomUpdate', (data) => {
       state.announcedStart = false;
       if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
       // Al volver al lobby (p. ej. tras "Reiniciar"), limpiar restos de la ronda anterior.
-      const me = (data.players || []).find((p) => p.id === socket.id);
+      const me = myself();
       if (me && me.cardCount === 0) { state.cards = []; state.marked = []; }
       $('lobbyError').textContent = '';
       $('winOverlay').classList.add('hidden');
@@ -1038,7 +1061,7 @@ function showPrize(goal, prize) {
   const tie = (prize.names || []).length > 1;
   const win = GOAL_WIN[goal] || ['¡FELICIDADES!', 'ha ganado', 'han ganado'];
   // A quien gana se le dice a él; a los demás, quién ganó.
-  const me = state.room && state.room.players.find((p) => p.id === socket.id);
+  const me = myself();
   const mine = !!me && pids.includes(me.pid);
   $('winTitle').textContent = tie ? `${win[0]} ¡EMPATE!` : win[0];
   $('winName').textContent = mine ? '¡Ganaste!' : `¡${name}!`;
@@ -1072,7 +1095,7 @@ socket.on('winner', (data) => {
 // A alguien le falta un solo número: que toda la mesa lo sepa.
 socket.on('almost', (data) => {
   if (sings()) announceAlmost();
-  const me = state.room && state.room.players.find((p) => p.id === socket.id);
+  const me = myself();
   if (!me || me.pid === data.pid) return; // lo mío ya se ve en la barra y en el cartón
   toast(`🔥 ¡A ${data.name} le falta 1! (${GOAL_LABEL[data.goal]})`);
 });
@@ -1084,15 +1107,16 @@ socket.on('reaction', (data) => {
   el.className = 'fly';
   // Por los lados, para no tapar los números del cartón.
   el.style.left = `${(Math.random() < 0.5 ? 3 : 68) + Math.random() * 12}vw`;
-  el.innerHTML = `<b>${esc(data.emoji)}</b><span>${esc(data.name)}</span>`;
+  el.innerHTML = `<b>${draw(esc(data.emoji))}</b><span>${esc(data.name)}</span>`;
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 2600);
 });
 
-socket.on('youWereRemoved', () => {
+socket.on('youWereRemoved', (data) => {
   clearSession();
   resetLocal();
   showView('home');
+  if (data && data.left) return ($('homeError').textContent = 'Saliste de la sala desde otra pestaña.');
   $('homeError').textContent = 'El cantor te quitó de la sala.';
   toast('Te quitaron de la sala.');
 });
@@ -1143,6 +1167,7 @@ $('btnCreate').addEventListener('click', () => {
     $('homeError').textContent = '';
     state.roomId = resp.roomId;
     state.playerKey = resp.key;
+    state.pid = resp.pid;
     state.isHost = true;
     state.directOnly = !createRole;
     state.spectator = false;
@@ -1164,6 +1189,7 @@ $('btnJoin').addEventListener('click', () => {
     $('homeError').textContent = '';
     state.roomId = resp.roomId;
     state.playerKey = resp.key;
+    state.pid = resp.pid;
     state.isHost = !!resp.isHost; // si el cantor se había caído, el rol es de quien llega
     state.directOnly = false;
     state.spectator = !!resp.spectator;
@@ -1239,10 +1265,27 @@ function leaveRoomNow() {
 }
 // Siempre se pregunta: el botón queda junto al chat y es fácil tocarlo sin querer.
 function askLeave() {
-  const alone = !state.room || !state.room.players.some((p) => p.online !== false && p.id !== socket.id);
-  const what = !state.isHost ? '' : alone ? ' No hay nadie más conectado: la sala se cerrará.' : ' El mando pasará a otro jugador.';
-  if (window.confirm(`¿Salir de la sala?${what}`)) leaveRoomNow();
+  const alone = !state.room || !state.room.players.some((p) => p.online !== false && !isMe(p));
+  const what = !state.isHost ? 'Puedes volver a entrar con el mismo código.' : alone ? 'No hay nadie más conectado: la sala se cerrará.' : 'El mando pasará a otro jugador.';
+  ask('¿Salir de la sala?', what, 'Salir', leaveRoomNow);
 }
+
+// Pregunta con la hoja de la app: la del navegador es distinta en cada celular.
+let onYes = null;
+function ask(title, text, yes, then) {
+  setText('askTitle', title);
+  setText('askText', text);
+  setText('btnAskYes', yes);
+  onYes = then;
+  $('askModal').classList.remove('hidden');
+  $('askCard').focus(); // el lector de pantalla lee la pregunta; ningún botón queda marcado
+}
+$('btnAskNo').addEventListener('click', () => $('askModal').classList.add('hidden'));
+$('btnAskYes').addEventListener('click', () => {
+  $('askModal').classList.add('hidden');
+  if (onYes) onYes();
+  onYes = null;
+});
 $('btnLeave').addEventListener('click', askLeave);
 $('btnLeaveGame').addEventListener('click', askLeave);
 
@@ -1251,10 +1294,9 @@ $('playerList').addEventListener('click', (e) => {
   const btn = e.target.closest('.kick-btn');
   if (!btn) return;
   const name = btn.dataset.name || 'este jugador';
-  if (!window.confirm(`¿Quitar a ${name} de la sala?`)) return;
-  socket.emit('kickPlayer', { pid: btn.dataset.pid || '' }, (resp) => {
-    if (!resp.ok) toast(resp.error);
-    else toast(`👋 ${name} fue quitado de la sala.`);
+  const { pid = '' } = btn.dataset;
+  ask(`¿Quitar a ${name}?`, 'Sale de la sala. Puede volver a entrar con el código.', 'Quitar', () => {
+    socket.emit('kickPlayer', { pid }, (resp) => toast(resp.ok ? `👋 ${name} salió de la sala` : resp.error));
   });
 });
 
@@ -1296,7 +1338,7 @@ $('btnStart').addEventListener('click', () => {
         if (state.name && resp.missing.includes(state.name)) {
           msg = 'Te falta elegir tus cartones: toca cuántos quieres.';
         } else {
-          msg += ' Si alguien ya no está, quítalo con la ✕ junto a su nombre.';
+          msg += ' Si alguien ya no está, quítalo con la equis junto a su nombre.';
         }
       }
       $('lobbyError').textContent = msg;
@@ -1401,7 +1443,9 @@ document.querySelectorAll('.sound-select').forEach((box) => box.addEventListener
   if (btn) setSound(btn.dataset.sound);
 }));
 
-// El cantor abre las reacciones con 😀; los demás las tienen siempre a mano.
+document.querySelectorAll('#btnReact, [data-emoji], [data-react]').forEach((b) => { b.innerHTML = draw(b.innerHTML); });
+
+// El cantor abre las reacciones con la carita; los demás las tienen siempre a mano.
 function setReactOpen(open) {
   $('gameActions').classList.toggle('react-open', open);
   $('btnReact').setAttribute('aria-expanded', String(open));
@@ -1494,7 +1538,7 @@ $('btnHistoryClose').addEventListener('click', () => $('historyModal').classList
 $('btnWinClose').addEventListener('click', () => $('winOverlay').classList.add('hidden'));
 
 // Cerrar overlays tocando fuera de la tarjeta
-['winOverlay', 'historyModal', 'confirmModal', 'soundModal', 'inviteModal', 'tvModal'].forEach((id) => {
+['winOverlay', 'historyModal', 'confirmModal', 'soundModal', 'inviteModal', 'tvModal', 'askModal'].forEach((id) => {
   $(id).addEventListener('click', (e) => {
     if (e.target === $(id)) $(id).classList.add('hidden');
   });
@@ -1581,8 +1625,8 @@ function renderChat() {
   box.innerHTML = chatMessages.map((m) => {
     const d = new Date(m.ts || Date.now());
     const hh = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    return `<div class="chat-msg"><span class="chat-who">${esc(m.name)}</span><span class="chat-text">${esc(m.text)}</span><span class="chat-time">${hh}</span></div>`;
-  }).join('') || '<div class="chat-empty">Aún no hay mensajes. ¡Saluda! 👋</div>';
+    return `<div class="chat-msg"><span class="chat-who">${esc(m.name)}</span><span class="chat-text">${draw(esc(m.text))}</span><span class="chat-time">${hh}</span></div>`;
+  }).join('') || `<div class="chat-empty">Aún no hay mensajes. ¡Saluda! ${draw('👋')}</div>`;
   box.scrollTop = box.scrollHeight;
 }
 
@@ -1718,9 +1762,19 @@ function openTvSheet() {
   setText('tvUrl', `${(baseUrl(serverInfo) || location.origin).replace(/^https?:\/\//, '')}/tv`);
   setText('tvError', '');
   $('tvCode').value = '';
+  paintTvCode();
   $('tvOn').classList.toggle('hidden', !(state.room && state.room.screens));
   $('tvModal').classList.remove('hidden');
 }
+// Cuatro casillas dibujadas; el campo de verdad está encima, transparente.
+function paintTvCode() {
+  const code = $('tvCode').value;
+  [...$('tvBoxes').children].forEach((box, i) => {
+    box.textContent = code[i] || '';
+    box.className = i === Math.min(code.length, 3) ? 'now' : '';
+  });
+}
+$('tvCode').addEventListener('input', paintTvCode);
 $('btnTvLobby').addEventListener('click', openTvSheet);
 $('btnTvGame').addEventListener('click', openTvSheet);
 $('btnTvClose').addEventListener('click', () => $('tvModal').classList.add('hidden'));
@@ -1753,6 +1807,7 @@ document.addEventListener('keydown', (e) => {
     $('soundModal').classList.add('hidden');
     $('inviteModal').classList.add('hidden');
     $('tvModal').classList.add('hidden');
+    $('askModal').classList.add('hidden');
     if (chatOpen) setChatOpen(false);
     return;
   }

@@ -31,7 +31,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 // las URLs (?v=...) para poder cachearlos y que al cambiar un archivo se tome el nuevo.
 function assetVersion() {
   let v = 0;
-  for (const f of ['index.html', 'style.min.css', 'app.min.js', 'tv.html', 'tv.min.css', 'tv.min.js', 'vendor/qrcode.min.js', 'vendor/socket.io.min.js',
+  for (const f of ['index.html', 'style.min.css', 'app.min.js', 'tv.html', 'tv.min.css', 'tv.min.js', 'vendor/qrcode.min.js', 'vendor/socket.io.min.js', 'fonts/figtree.woff2',
     'favicon.svg', 'favicon-32.png', 'favicon.ico', 'apple-touch-icon.png',
     'manifest.webmanifest', 'icon-192.png', 'icon-512.png']) {
     try { v = Math.max(v, fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs); } catch (e) { /* ignorar */ }
@@ -261,8 +261,7 @@ function dealShared(room) {
   for (const p of room.players.values()) {
     if (p.directOnly || p.cards.length === room.cardsPerPlayer) continue;
     dealCards(room, p, room.cardsPerPlayer);
-    const s = p.online && io.sockets.sockets.get(p.id);
-    if (s) sendYourCards(s, room, p);
+    sendYourCards(room, p);
   }
 }
 
@@ -418,9 +417,24 @@ function emitRoom(room) {
   io.to(room.id).emit('roomUpdate', roomState(room));
 }
 
-function sendYourCards(socket, room, player) {
+// La misma persona puede tener la sala abierta en dos pestañas (cada QR que se escanea abre
+// otra): lo suyo se manda a todas, y solo queda desconectada cuando se cierra la última.
+const tabsOf = (key) => `jugador:${key}`;
+const openTabs = (key) => [...(io.sockets.adapter.rooms.get(tabsOf(key)) || [])].map((id) => io.sockets.sockets.get(id)).filter(Boolean);
+function dropTabs(room, key) {
+  const tabs = openTabs(key);
+  for (const s of tabs) {
+    s.leave(room.id);
+    s.leave(tabsOf(key));
+    s.data.roomId = null;
+    s.data.playerKey = null;
+  }
+  return tabs;
+}
+
+function sendYourCards(room, player) {
   const marked = player.marked.map((s) => [...s]);
-  socket.emit('yourCards', {
+  io.to(tabsOf(player.key)).emit('yourCards', {
     cards: player.cards,
     marked,
     calledNumbers: room.calledNumbers.slice(),
@@ -428,10 +442,7 @@ function sendYourCards(socket, room, player) {
 }
 
 function sendAllCards(room) {
-  for (const p of room.players.values()) {
-    const s = p.online && io.sockets.sockets.get(p.id);
-    if (s) sendYourCards(s, room, p);
-  }
+  for (const p of room.players.values()) sendYourCards(room, p);
 }
 
 function cancelCleanup(room) {
@@ -566,7 +577,7 @@ function announceAlmost(room, player, card, markedSet) {
 // Entrega el premio de un objetivo y avisa a todos. Devuelve false si no le toca.
 // Empates: mientras no salga otra balota, quien también complete la jugada comparte
 // el premio (no gana solo el que toca más rápido la pantalla).
-function awardPrize(room, socket, goal, player, cardIndex, cells) {
+function awardPrize(room, goal, player, cardIndex, cells) {
   let prize = room.winners[goal];
   if (prize) {
     if (prize.ballSeq !== room.ballSeq) return false; // ya salió otra balota
@@ -579,7 +590,7 @@ function awardPrize(room, socket, goal, player, cardIndex, cells) {
   prize.players.push({ pid: player.pid, name: player.name, nums, cells });
   player.wins = (player.wins || 0) + 1;
   io.to(room.id).emit('winner', { goal, ...prizeSummary(prize) });
-  if (socket) socket.emit('winHighlight', { goal, cardIndex, cells });
+  io.to(tabsOf(player.key)).emit('winHighlight', { goal, cardIndex, cells });
   if (gameFinished(room)) { // objetivo final: se detiene el sorteo y termina la ronda
     stopAutoDraw(room);
     if (!room.roundEndedAt) room.roundEndedAt = Date.now();
@@ -727,7 +738,7 @@ io.on('connection', (socket) => {
     room.players.set(player.key, player);
     socket.data.roomId = room.id;
     socket.data.playerKey = player.key;
-    socket.join(room.id);
+    socket.join([room.id, tabsOf(player.key)]);
   };
 
   socket.on('createRoom', (data, cb) => {
@@ -744,7 +755,7 @@ io.on('connection', (socket) => {
       enter(room, player);
       dealShared(room);
       emitRoom(room);
-      cb?.({ ok: true, roomId: room.id, key: player.key });
+      cb?.({ ok: true, roomId: room.id, key: player.key, pid: player.pid });
     } catch (e) {
       cb?.({ ok: false, error: 'No se pudo crear la sala' });
     }
@@ -779,10 +790,10 @@ io.on('connection', (socket) => {
       socket.emit('chatLog', room.chat || []);
       dealShared(room);
       emitRoom(room);
-      if (room.state !== 'lobby') sendYourCards(socket, room, player);
+      if (room.state !== 'lobby') sendYourCards(room, player);
       if (late) announceLate(room, player);
       cb?.({
-        ok: true, roomId, key: player.key, spectator: player.spectator, isHost: player.key === room.hostKey,
+        ok: true, roomId, key: player.key, pid: player.pid, spectator: player.spectator, isHost: player.key === room.hostKey,
         late: late && !player.spectator, back: !!back,
       });
     } catch (e) {
@@ -811,9 +822,7 @@ io.on('connection', (socket) => {
 
       player.id = socket.id;
       player.online = true;
-      socket.data.roomId = roomId;
-      socket.data.playerKey = key;
-      socket.join(roomId);
+      enter(room, player);
       cancelCleanup(room);
       // El creador de la sala recupera el rol de cantor al volver (p. ej. tras
       // bloquear el móvil): el traspaso por desconexión es solo temporal.
@@ -830,10 +839,10 @@ io.on('connection', (socket) => {
 
       // Enviar estado actual y sus cartones/marcas tal como estaban.
       socket.emit('roomUpdate', roomState(room));
-      sendYourCards(socket, room, player);
+      sendYourCards(room, player);
       socket.emit('chatLog', room.chat || []);
       emitRoom(room);
-      cb?.({ ok: true, roomId, key, isHost: key === room.hostKey, directOnly: !!player.directOnly, spectator: !!player.spectator, name: player.name });
+      cb?.({ ok: true, roomId, key, pid: player.pid, isHost: key === room.hostKey, directOnly: !!player.directOnly, spectator: !!player.spectator, name: player.name });
     } catch (e) {
       cb?.({ ok: false, error: 'No se pudo volver a la sala' });
     }
@@ -845,10 +854,8 @@ io.on('connection', (socket) => {
     if (!room || !key) return cb?.({ ok: true });
     if (room.players.has(key)) rememberLeft(room, room.players.get(key));
     room.players.delete(key);
-    // Desuscripción real: el socket ya no debe recibir eventos de esta sala.
-    socket.leave(room.id);
-    socket.data.roomId = null;
-    socket.data.playerKey = null;
+    // Desuscripción real: ya no debe recibir eventos de esta sala, en ninguna pestaña.
+    for (const s of dropTabs(room, key)) if (s !== socket) s.emit('youWereRemoved', { left: true });
 
     if (room.players.size === 0) {
       if (screensOn(room).length) backToEmpty(room);
@@ -884,15 +891,7 @@ io.on('connection', (socket) => {
     room.players.delete(target.key);
     if (target.key === room.ownerKey) room.ownerKey = room.hostKey;
     // Avisar a su dispositivo (si sigue conectado) para que salga de la sala.
-    if (target.id) {
-      const s = io.sockets.sockets.get(target.id);
-      if (s) {
-        s.emit('youWereRemoved', {});
-        s.leave(room.id);
-        s.data.roomId = null;
-        s.data.playerKey = null;
-      }
-    }
+    for (const s of dropTabs(room, target.key)) s.emit('youWereRemoved', {});
     emitRoom(room);
     cb?.({ ok: true });
   });
@@ -917,7 +916,7 @@ io.on('connection', (socket) => {
     if (late) dealLate(room, player, count);
     else dealCards(room, player, count);
     emitRoom(room);
-    sendYourCards(socket, room, player);
+    sendYourCards(room, player);
     if (late) announceLate(room, player);
     if (player.spectator) return cb?.({ ok: false, error: 'Esta ronda ya se está acabando. En la próxima juegas.' });
     cb?.({ ok: true, late });
@@ -1070,12 +1069,12 @@ io.on('connection', (socket) => {
     if (mark) set.add(cellIndex);
     else set.delete(cellIndex);
 
-    sendYourCards(socket, room, player);
+    sendYourCards(room, player);
 
     // Detección automática de premios según el modo de juego
     const ach = evaluateCard(card, set);
     for (const goal of MODE_GOALS[room.gameMode] || []) {
-      if (ach[goal]) awardPrize(room, socket, goal, player, cardIndex, ach[goal]);
+      if (ach[goal]) awardPrize(room, goal, player, cardIndex, ach[goal]);
     }
     if (mark) announceAlmost(room, player, card, set);
     cb?.({ ok: true });
@@ -1094,7 +1093,7 @@ io.on('connection', (socket) => {
       const cells = player.cards.map((card, i) => evaluateCard(card, player.marked[i])[goal]);
       const cardIndex = cells.findIndex(Boolean);
       if (cardIndex < 0) continue;
-      if (awardPrize(room, socket, goal, player, cardIndex, cells[cardIndex])) found = true;
+      if (awardPrize(room, goal, player, cardIndex, cells[cardIndex])) found = true;
       else taken = room.winners[goal];
     }
 
@@ -1221,7 +1220,12 @@ io.on('connection', (socket) => {
     const key = socket.data.playerKey;
     if (!room || !key) return;
     const player = room.players.get(key);
-    if (!player || player.id !== socket.id) return; // ya reingresó desde otro socket
+    if (!player) return;
+    const [other] = openTabs(key).filter((s) => s !== socket);
+    if (other) { // la sigue teniendo abierta en otra pestaña, o ya volvió desde otra conexión
+      player.id = other.id;
+      return;
+    }
 
     // El jugador NO se borra: queda "desconectado" y puede volver a entrar.
     player.online = false;

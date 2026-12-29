@@ -11,7 +11,12 @@ html { font-size: 1vw; }
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { height: 100%; overflow: hidden; background: var(--night); }
-body { font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; font-size: 1.6rem; line-height: 1.25; }
+/* La misma letra en todos: la de Apple no existe en Android ni en las TV */
+@font-face {
+  font-family: Figtree; font-weight: 300 900; font-display: swap;
+  src: url(fonts/figtree.woff2?v=__V__) format("woff2");
+}
+body { font-family: Figtree, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; font-size: 1.6rem; line-height: 1.25; }
 .scene { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: none; align-items: center; justify-content: center;
   background: radial-gradient(120% 60% at 22% -6%, #4a36a6 0, rgba(74,54,166,0) 72%), var(--night); }
 .scene.on { display: flex; }
@@ -35,6 +40,9 @@ body { font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Seg
 .logo .ball:nth-child(even) { transform: translateY(-.3rem) rotate(5deg); }
 
 .avatar { position: relative; display: flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 900; line-height: 1; box-shadow: inset 0 -.3rem 0 rgba(0,0,0,.18); }
+.emo { position: relative; display: inline-block; width: 1.2em; height: 1.2em; vertical-align: -.25em; }
+.emo svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.emo bingo-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); font-size: 1px; }
 .cup { font-style: normal; position: absolute; left: 50%; bottom: -.7rem; transform: translateX(-50%); padding: .1rem .6rem .15rem; border-radius: 2rem; background: var(--sun); color: var(--ink); font-size: 1.47rem; font-weight: 900; white-space: nowrap; }
 
 /* 1 · Empezar */

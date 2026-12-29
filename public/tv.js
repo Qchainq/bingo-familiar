@@ -5,6 +5,7 @@ import {
   AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS_CLIENT, SPIN_MS,
   baseUrl, esc, letterFor, modeOf, patternSvg,
 } from './comun/juego.js';
+import { draw } from './comun/dibujos.js';
 import { keepAwakeWhile, requestWakeLock } from './comun/pantalla.js';
 import {
   announceAlmost, announceBall, announceStart, announceWin, audioCtx, chime, fanfare, fetchVoice,
@@ -245,7 +246,7 @@ const ballHtml = (n, cls = '') => `<span class="ball c-${letterFor(n)} ${cls}"><
 const faceHtml = (r, p, cup = true) => {
   const color = AVATAR_COLORS[r.players.indexOf(p) % AVATAR_COLORS.length];
   return `<span class="avatar" style="background:${color}">${esc((p.name[0] || '?').toUpperCase())}`
-    + `${cup && p.wins ? `<i class="cup">🏆${p.wins}</i>` : ''}</span>`;
+    + `${cup && p.wins ? `<i class="cup">${draw('🏆')}${p.wins}</i>` : ''}</span>`;
 };
 const hostOf = (r) => r.players.find((p) => p.isHost);
 const patternOf = (r, goal) => patternSvg(MODES.find((m) => m.id === goal) || modeOf(r));
@@ -394,7 +395,7 @@ function renderWin(r) {
 
 function cardHtml(card, hit) {
   return `<div class="h">${LETTERS.map((l) => `<b class="c-${l}">${l}</b>`).join('')}</div><div class="g">${card.nums.map((n, i) => {
-    if (!n) return '<span class="f">★</span>';
+    if (!n) return `<span class="f">${draw('★')}</span>`;
     return `<span class="${card.cells.indexOf(i) >= 0 ? 'm' : ''}${n === hit ? ' hit' : ''}">${n}</span>`;
   }).join('')}</div>`;
 }
@@ -421,7 +422,7 @@ socket.on('reaction', (data) => {
   const from = [].filter.call(scene.querySelectorAll('[data-pid]'), (li) => li.dataset.pid === data.pid)[0];
   const el = document.createElement('div');
   el.className = 'fly';
-  el.innerHTML = `<b>${esc(data.emoji)}</b><span>${esc(data.name)}</span>`;
+  el.innerHTML = `<b>${draw(esc(data.emoji))}</b><span>${esc(data.name)}</span>`;
   scene.appendChild(el);
   const at = from ? from.getBoundingClientRect() : { left: box.left + box.width * (0.55 + Math.random() * 0.3), width: 0, top: box.top + box.height * 0.6 };
   // Centrada sobre la persona, sin salirse por los lados.
