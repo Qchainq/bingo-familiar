@@ -81,7 +81,7 @@ test('salir en una pestaña saca a las dos, y quitar a alguien también', async 
   a.second.click('#btnLeave');
   a.second.click('#btnAskYes');
   await h.until('la otra vuelve al inicio', () => a.first.view() === 'home');
-  assert.equal(a.first.text('#homeError'), 'Saliste de la sala desde otra pestaña.');
+  assert.equal(a.first.text('#homeError'), 'Saliste de la sala desde otra pestaña u otro celular.');
   assert.equal(a.room.players.size, 1);
 
   const b = await twoTabs();

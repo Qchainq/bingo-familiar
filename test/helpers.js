@@ -7,6 +7,8 @@ const { server, io, rooms, TIMING, AUTO_SPEEDS } = require('../server.js');
 
 TIMING.drawGap = 0; // las pruebas no esperan entre balotas
 TIMING.firstBall = 60000; // ni les sale una sola, salvo a las que prueban el automático
+TIMING.here = 150; // lo que se espera a que un celular diga si lo están mirando
+TIMING.look = 100; // y cada cuánto se le vuelve a preguntar
 TIMING.hostGrace = 0; // ni esperan al cantor que se desconecta, salvo la que prueba eso
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,7 +24,7 @@ async function start() {
 async function stop() {
   pages.forEach((p) => p.window.close());
   sockets.forEach((s) => s.disconnect());
-  rooms.forEach((room) => { clearTimeout(room.autoTimer); clearTimeout(room.cleanupTimer); clearTimeout(room.hostTimer); });
+  rooms.forEach((room) => { clearTimeout(room.autoTimer); clearTimeout(room.cleanupTimer); clearTimeout(room.hostTimer); clearTimeout(room.sweepTimer); });
   rooms.clear();
   await new Promise((r) => io.close(r));
 }

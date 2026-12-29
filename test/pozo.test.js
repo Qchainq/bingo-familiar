@@ -58,6 +58,12 @@ async function betting(names = ['Ana', 'Freddy', 'Luis'], { cards = 1, mode = 'l
   }
   return { ana, all, room: rooms.get(ana.roomId) };
 }
+// Entra desde ese navegador (sin decir cuál, es como si fuera uno nuevo).
+async function joinFrom(roomId, name, device) {
+  const c = await client();
+  Object.assign(c, { roomId }, await c.send('joinRoom', { roomId, name, device }));
+  return c;
+}
 async function play(host) {
   await ok(host, 'startGame');
   await host.send('toggleAutoDraw', { on: false });
@@ -312,7 +318,7 @@ test('quien se va a mitad de ronda deja su apuesta; si vuelve, sigue con sus car
   assert.equal(pozo.sum(room.pot.round.prizes), 3000);
   assert.equal(room.pot.accounts.get(freddy.pid).balance, 9000, 'su saldo lo espera');
   squares(room);
-  const back = await joinRoom(ana.roomId, 'freddy');
+  const back = await joinFrom(ana.roomId, 'freddy', 'cel-Freddy');
   assert.deepEqual([back.pid, back.back, back.spectator], [freddy.pid, true, false]);
   assert.deepEqual(playerOf(back).cards, had);
   assert.equal(balance(back), 9000);
@@ -321,20 +327,17 @@ test('quien se va a mitad de ronda deja su apuesta; si vuelve, sigue con sus car
 test('quien salió y vuelve con su nombre recupera su cuenta; otro con el mismo nombre no se la quita', async () => {
   const { ana, all: [, freddy] } = await betting(['Ana', 'Freddy']);
   const impostor = await joinRoom(ana.roomId, 'Freddy');
-  assert.notEqual(impostor.pid, freddy.pid, 'Freddy sigue en la sala');
-  assert.equal(balance(impostor), 0);
-  await impostor.send('leaveRoom');
+  assert.deepEqual([impostor.ok, impostor.taken], [false, { name: 'Freddy', money: true }], 'Freddy sigue en la sala');
   await freddy.send('leaveRoom');
-  const back = await joinRoom(ana.roomId, 'FREDDY');
+  assert.equal((await joinRoom(ana.roomId, 'Freddy')).ok, false, 'salió, pero su saldo lo espera a él');
+  const back = await joinFrom(ana.roomId, 'FREDDY', 'cel-Freddy');
   assert.equal(back.pid, freddy.pid);
   assert.equal(balance(back), 10000);
   // Se le apagó el celular: con el mismo aparato vuelve a su puesto, no a uno nuevo.
-  back.device = 'cel-9';
-  playerOf(back).device = 'cel-9';
   back.socket.disconnect();
   await until('se desconecta', () => !playerOf(back).online);
   const c = await client();
-  const again = await c.send('joinRoom', { roomId: ana.roomId, name: 'Freddy', device: 'cel-9' });
+  const again = await c.send('joinRoom', { roomId: ana.roomId, name: 'Freddy', device: 'cel-Freddy' });
   assert.deepEqual([again.ok, again.key], [true, back.key]);
   assert.equal(rooms.get(ana.roomId).players.size, 2);
 });

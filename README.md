@@ -137,6 +137,17 @@ Además:
 - **Las cuentas se guardan en los celulares**: cada uno tiene una copia cerrada con la clave del servidor, que nadie puede cambiar. Si el servidor se reinicia, el primero que vuelve recupera la sala con el saldo de todos, y la ronda que iba se devuelve. La copia sirve por 3 días.
 - En la nube hay que poner una vez esa clave: ver [Despliegue](#-despliegue-render). Si falta, quien guarda la plata ve un aviso.
 
+### Una persona, un puesto
+
+En una sala no hay dos personas con el mismo nombre (da igual con mayúsculas o tildes). Cada navegador guarda sus datos aparte y una página no puede saber que otro es el mismo celular, así que a quien escribe un nombre que ya está se le pregunta: *"Eduardo ya está en esta sala. ¿Eres tú?"*.
+
+- **Sí, soy yo:** vuelve a su puesto, con sus mismos cartones, marcas y premios. Donde estaba abierto antes, se cierra. Desde ahí la sala también conoce ese navegador, y no vuelve a preguntar.
+- **No, soy otra persona:** agrega su apellido o una letra.
+- **Si hay plata de por medio** (tiene saldo, o es quien guarda la de todos), lo tiene que confirmar el cantor o quien guarda la plata: les sale un aviso arriba, *"Eduardo quiere volver a su puesto"*. Si no hay nadie conectado, se le pregunta al primero que entre.
+- **Si alguien está usando ese puesto en ese momento**, decide él mismo, el cantor o quien guarda la plata. Un celular guardado, o con otra app encima, no cuenta: en unos segundos entra solo.
+
+En la sala de espera, y al empezar cada ronda, quien lleva **2 minutos desconectado** sale de la lista. No pierde nada: al abrir otra vez la página vuelve a su puesto. Quien tiene saldo se queda a la vista, y el cantor también.
+
 ### Empates
 
 Si varias personas completan la jugada **con la misma balota, comparten el premio**, sin importar quién toque primero la pantalla. Se puede empatar hasta que salga la siguiente balota.
@@ -281,6 +292,7 @@ public/style.css          Estilos (+ style.min.css)
 public/app.js             Lógica del cliente (+ app.min.js)
 public/pozo.js            Las pantallas de jugar apostando (va dentro de app.min.js)
 public/pozo-qr.js         Subir, ver y guardar el QR de Bre-B
+public/puesto.js          «¿Eres tú?»: volver al puesto de uno desde otro navegador
 public/tv.html, tv.css, tv.js  La TV: página aparte y liviana (+ tv.min.css, tv.min.js)
 public/comun/             Lo que comparten el celular y la TV: figuras.js (las formas de ganar; también lo usa el servidor), juego.js, foto-qr.js (busca el QR en la captura), voz.js, pantalla.js, dibujos.js
 public/fonts/              La letra de la app (Figtree, licencia libre OFL)
@@ -299,6 +311,7 @@ test/tv.test.js           Pruebas de la TV: servidor, pantalla y celular conecta
 test/pozo.test.js         Pruebas de las cuentas: que la plata siempre cuadre, y recuperar la sala
 test/pozo-pantallas.test.js  Pruebas de jugar apostando en los celulares y la TV
 test/figuras.test.js      Pruebas de las formas de ganar
+test/puesto.test.js       Pruebas de que nadie salga repetido en la lista
 test/foto-qr.test.js      Pruebas de encontrar el QR dentro de una captura
 test/helpers.js           Utilidades de las pruebas
 render.yaml               Blueprint de Render

@@ -155,7 +155,7 @@ function renderConfig() {
 function qrRow() {
   const k = keeper();
   const mine = isKeeper();
-  if (!pot().qr) return `<span class="qr-spot">${app.icon('qr')}</span><span><b>${mine ? 'Subir tu QR de Bre-B' : `Subir el QR de ${esc(k.name)}`}</b><small>Opcional: una captura del banco</small></span><em>Subir</em>`;
+  if (!pot().qr) return `<span class="qr-spot">${app.icon('qr')}</span><span><b>${mine ? 'Subir tu QR de Bre-B' : `Subir el QR de ${esc(k.name)}`}</b><small>Opcional: captura del banco</small></span><em>Subir</em>`;
   return `<span class="qr-spot">${hasQr() ? qrThumb('') : app.icon('qr')}</span><span><b>QR de Bre-B</b><small>Ya lo ven todos</small></span><em>Ver</em>`;
 }
 const touchQr = () => (pot().qr ? openQr() : pickQr());

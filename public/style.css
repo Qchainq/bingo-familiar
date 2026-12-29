@@ -803,6 +803,34 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .ask-card h2 { font-size: 21px; }
 .ask-card p { margin: 8px 0 18px; font-size: 16px; line-height: 1.4; color: var(--ink-2); }
 .ask-card .btn + .btn { margin-top: 10px; }
+#askModal:not([data-claim=""]) { z-index: 140; } /* contesta el aviso de arriba, que puede salir sobre el cartel del ganador */
+
+/* Mientras le confirman que es esa persona */
+.wait-balls { display: flex; justify-content: center; gap: 8px; margin: 6px 0 14px; }
+.wait-balls i { width: 18px; height: 18px; border-radius: 50%; background: var(--B); animation: wait 1.1s ease-in-out infinite; }
+.wait-balls i:nth-child(2) { background: var(--N); animation-delay: .15s; }
+.wait-balls i:nth-child(3) { background: var(--O); animation-delay: .3s; }
+@keyframes wait { 0%, 60%, 100% { transform: none; } 30% { transform: translateY(-9px); } }
+#waitModal .ask-card h2, #waitModal .ask-card p { text-align: center; }
+
+/* Aviso arriba, como los del celular: no corre nada de lo que hay debajo, para no marcar otra casilla sin querer */
+.claim-bar {
+  position: fixed; z-index: 135; top: calc(6px + var(--top)); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px;
+  width: min(480px, calc(100vw - 20px - var(--left) - var(--right))); padding: 7px 8px 7px 9px;
+  border-radius: 17px; background: var(--paper); color: var(--ink); text-align: left;
+  box-shadow: 0 0 0 3px var(--sun), 0 14px 34px rgba(0, 0, 0, .5);
+  animation: claim .28s ease-out;
+}
+/* Aparece en su sitio: si baja desde el borde, Safari de iPhone toma su color y pinta de blanco la barra de la hora */
+@keyframes claim { from { opacity: 0; transform: translateX(-50%) scale(.94); } }
+.claim-bar .avatar { width: 40px; height: 40px; font-size: 18px; }
+.claim-text { flex: 1; min-width: 0; line-height: 1.2; }
+.claim-text b, .claim-text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.claim-text b { font-size: 17px; font-weight: 900; }
+.claim-text small { font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.claim-go { flex: none; padding: 9px 18px; border-radius: 12px; background: var(--cta); color: #fff; font-size: 16px; font-weight: 800; }
+.sheet:not(.hidden) ~ .claim-bar { display: none; } /* con una hoja abierta espera a que la cierren */
 /* Celular acostado: a dos columnas, para que los botones queden a la vista */
 @media (max-width: 999px) and (max-height: 520px) and (orientation: landscape) {
   #inviteModal .overlay-card, #tvModal .overlay-card { max-width: 700px; padding-top: 14px; }

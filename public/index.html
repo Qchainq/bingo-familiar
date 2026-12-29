@@ -463,6 +463,16 @@
     </div>
   </div>
 
+  <!-- Hoja: ya hay alguien con ese nombre, y falta que confirmen que es la misma persona -->
+  <div id="waitModal" class="overlay sheet hidden">
+    <div class="overlay-card ask-card" role="dialog" aria-modal="true" aria-labelledby="waitTitle" aria-describedby="waitText">
+      <div class="wait-balls" aria-hidden="true"><i></i><i></i><i></i></div>
+      <h2 id="waitTitle">Espera un momento</h2>
+      <p id="waitText" role="status"></p>
+      <button type="button" id="btnWaitNo" class="btn btn-soft">Cancelar</button>
+    </div>
+  </div>
+
   <!-- Hoja: la plata, en plena partida (lo mismo que sale en la sala) -->
   <div id="plataModal" class="overlay sheet hidden">
     <div class="overlay-card" role="dialog" aria-modal="true" aria-labelledby="plataTitle">
@@ -554,6 +564,9 @@
       </form>
     </div>
   </div>
+
+  <!-- Aviso: alguien quiere volver a su puesto desde otro celular (puesto.js) -->
+  <button type="button" id="claimBar" class="claim-bar hidden"></button>
 
   <!-- Chat corto y reacciones -->
   <div id="chatPanel" class="chat-panel hidden">

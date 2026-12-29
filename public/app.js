@@ -10,6 +10,7 @@ import {
 } from './comun/voz.js';
 import * as voz from './comun/voz.js';
 import * as pozo from './pozo.js';
+import * as puesto from './puesto.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -121,6 +122,7 @@ function resetLocal() {
   lastHostPid = null;
   resetChat();
   pozo.forgetPot();
+  puesto.renderClaims();
 }
 
 // ---------------------------------------------------------------------------
@@ -434,6 +436,7 @@ function render() {
   if ($('view-lobby').classList.contains('active')) renderLobby();
   if ($('view-game').classList.contains('active')) renderGame();
   pozo.renderPot();
+  puesto.renderClaims();
 }
 
 function setText(id, text) { $(id).textContent = text; }
@@ -939,6 +942,7 @@ $('btnResume').addEventListener('click', () => {
 });
 
 socket.on('disconnect', () => {
+  joining(false);
   toast('⚠️ Conexión perdida. Reconectando…', 60000); // se queda hasta que vuelva
 });
 
@@ -959,7 +963,7 @@ function notifyRoster(data) {
       if (!old.online && p.online && !isMe(p)) toast(`👋 ${p.name} volvió`);
     }
     for (const [pid, old] of lastRoster) {
-      if (!cur.has(pid)) toast(`👋 ${old.name} salió de la sala`);
+      if (!cur.has(pid) && old.online) toast(`👋 ${old.name} salió de la sala`); // quien llevaba rato desconectado sale sin aviso
     }
   }
   lastRoster = cur;
@@ -1117,8 +1121,13 @@ socket.on('reaction', (data) => {
 socket.on('youWereRemoved', (data) => {
   clearSession();
   resetLocal();
+  $('askModal').classList.add('hidden');
   showView('home');
-  if (data && data.left) return ($('homeError').textContent = 'Saliste de la sala desde otra pestaña.');
+  if (data && data.left) return ($('homeError').textContent = 'Saliste de la sala desde otra pestaña u otro celular.');
+  if (data && data.moved) {
+    $('codeInput').value = data.roomId;
+    return ($('homeError').textContent = 'Ahora juegas en otro celular o navegador. Para seguir aquí, vuelve a entrar.');
+  }
   $('homeError').textContent = 'El cantor te quitó de la sala.';
   toast('Te quitaron de la sala.');
 });
@@ -1126,8 +1135,13 @@ socket.on('youWereRemoved', (data) => {
 // ---------------------------------------------------------------------------
 // Acciones del usuario
 // ---------------------------------------------------------------------------
+// Sin nombre no se entra: varios «Jugador» en la lista no se pueden distinguir.
 function readName() {
-  return $('nameInput').value.trim() || 'Jugador';
+  const name = $('nameInput').value.replace(/\s+/g, ' ').trim();
+  if (name) return name;
+  $('homeError').textContent = 'Escribe tu nombre para que sepan quién eres.';
+  $('nameInput').focus();
+  return '';
 }
 
 // Selector de rol al crear la sala
@@ -1162,6 +1176,7 @@ function myPrefs() {
 
 $('btnCreate').addEventListener('click', () => {
   const name = readName();
+  if (!name) return;
   localStorage.setItem('bingoName', name);
   clearSession();
   socket.emit('createRoom', { name, play: createRole, ...myPrefs() }, (resp) => {
@@ -1184,9 +1199,28 @@ $('btnCreate').addEventListener('click', () => {
 $('btnJoin').addEventListener('click', () => {
   const code = $('codeInput').value.trim().toUpperCase();
   const name = readName();
+  if (!name) return;
   localStorage.setItem('bingoName', name);
   if (!code) return ($('homeError').textContent = 'Escribe el código de la sala.');
-  socket.emit('joinRoom', { roomId: code, name, ...myPrefs(), copy: pozo.copyFor(code) }, (resp) => {
+  join(code, name);
+});
+
+function joining(on) {
+  $('btnJoin').disabled = on;
+  $('btnJoin').textContent = on ? 'Entrando…' : 'Unirme a la sala';
+  if (!on) puesto.hideWait();
+}
+
+// `mine`: ya hay alguien con ese nombre en la sala, y dijo que es la misma persona.
+function join(code, name, mine = false) {
+  joining(true);
+  socket.emit('joinRoom', { roomId: code, name, mine, ...myPrefs(), copy: pozo.copyFor(code) }, (resp) => {
+    joining(false);
+    if (resp.taken) {
+      $('homeError').textContent = '';
+      if (resp.denied) return puesto.otherName(resp.taken.name, resp.error);
+      return puesto.askIfMe(resp.taken, () => join(code, name, true));
+    }
     if (!resp.ok) {
       const lost = resp.gone ? pozo.lostMoney(code) : '';
       $('homeError').textContent = lost ? `Esa sala ya no se puede recuperar.${lost}` : resp.error;
@@ -1199,7 +1233,7 @@ $('btnJoin').addEventListener('click', () => {
     state.isHost = !!resp.isHost; // si el cantor se había caído, el rol es de quien llega
     state.directOnly = !!resp.directOnly; // volvió a su puesto y solo dirigía
     state.spectator = !!resp.spectator;
-    state.name = name;
+    state.name = resp.name || name;
     catchUpBalls();
     saveSession();
     clearInvite();
@@ -1210,10 +1244,11 @@ $('btnJoin').addEventListener('click', () => {
     syncVoice();
     render();
     if (resp.recovered && pozo.copyFor(code)) tellRecovered(resp);
-    else if (resp.late) showLateCard(resp.back);
+    else if (resp.late) showLateCard(resp.back || resp.returned);
+    else if (resp.returned) puesto.helloAgain(resp);
     else if (state.isHost && state.room && state.room.screens) toast('🎤 Entraste de primero: tú diriges el juego.', 4000);
   });
-});
+}
 
 function copyText(text, message) {
   const done = () => toast(message, 3500);
@@ -1281,21 +1316,28 @@ function askLeave() {
 }
 
 // Pregunta con la hoja de la app: la del navegador es distinta en cada celular.
+// `no` y `orElse`: cuando decir que no también es una respuesta. `claim`: a qué aviso contesta (puesto.js).
 let onYes = null;
-function ask(title, text, yes, then) {
+let onNo = null;
+function ask(title, text, yes, then, { no = 'Cancelar', orElse = null, claim = '' } = {}) {
   setText('askTitle', title);
   setText('askText', text);
   setText('btnAskYes', yes);
+  setText('btnAskNo', no);
   onYes = then;
+  onNo = orElse;
+  $('askModal').dataset.claim = claim;
   $('askModal').classList.remove('hidden');
   $('askCard').focus(); // el lector de pantalla lee la pregunta; ningún botón queda marcado
 }
-$('btnAskNo').addEventListener('click', () => $('askModal').classList.add('hidden'));
-$('btnAskYes').addEventListener('click', () => {
+function answerAsk(then) {
   $('askModal').classList.add('hidden');
-  if (onYes) onYes();
   onYes = null;
-});
+  onNo = null;
+  if (then) then();
+}
+$('btnAskNo').addEventListener('click', () => answerAsk(onNo));
+$('btnAskYes').addEventListener('click', () => answerAsk(onYes));
 $('btnLeave').addEventListener('click', askLeave);
 $('btnLeaveGame').addEventListener('click', askLeave);
 
@@ -1887,6 +1929,9 @@ pozo.setupPot({
   socket, state, toast, ask, icon, myself, avatarColor, copyText, share, pop: popSound,
   chooseCards: (count) => chooseCards(count, toast, showLateCard),
   showPrize: (goal) => { if (state.room && state.room.winners[goal]) showPrize(goal, state.room.winners[goal]); },
+});
+puesto.setupSeat({
+  socket, state, toast, ask, myself, avatarColor, joining, notice: () => { buzz([60, 50, 60]); chime(); },
 });
 // Se salió de una sala donde todavía tiene saldo: la portada ofrece volver a ella.
 function offerMoneyRoom() {
