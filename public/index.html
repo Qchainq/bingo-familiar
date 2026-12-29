@@ -100,12 +100,12 @@
         <div id="createSection" class="create-card hidden">
           <p class="create-title">¿Cómo vas a participar?</p>
           <div class="role-select" id="roleSelect">
-            <button type="button" class="role-opt active" data-play="true">
+            <button type="button" class="role-opt active" aria-pressed="true" data-play="true">
               <svg class="ico"><use href="#i-card"/></svg>
               <strong>Dirigir y jugar</strong>
               <small>Sacas balotas y llevas cartones</small>
             </button>
-            <button type="button" class="role-opt" data-play="false">
+            <button type="button" class="role-opt" aria-pressed="false" data-play="false">
               <svg class="ico"><use href="#i-mic"/></svg>
               <strong>Solo dirigir</strong>
               <small>Sacas balotas, sin cartones</small>
@@ -588,10 +588,13 @@
       <button type="button" class="react-btn" data-react="¡BINGO!">¡BINGO!</button>
     </div>
     <form id="chatForm" class="chat-form">
-      <input id="chatInput" type="text" maxlength="120" placeholder="Escribe un mensaje" autocomplete="off" enterkeyhint="send" />
+      <input id="chatInput" type="text" maxlength="120" placeholder="Escribe un mensaje" aria-label="Escribe un mensaje" autocomplete="off" enterkeyhint="send" />
       <button type="submit" class="icon-btn chat-send" aria-label="Enviar"><svg class="ico"><use href="#i-send"/></svg></button>
     </form>
   </div>
+
+  <!-- Avisos cortos: el lector de pantalla los lee al salir -->
+  <div id="toast" role="status"></div>
 
   <script defer src="vendor/socket.io.min.js?v=__V__"></script>
   <script defer src="app.min.js?v=__V__"></script>

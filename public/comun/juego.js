@@ -32,6 +32,9 @@ export function esc(s) {
   }[c]));
 }
 
+// La letra del círculo de cada quien. Un nombre puede empezar con un emoji, y partido se ve «�».
+export const initial = (name) => (Array.from(name)[0] || '?').toUpperCase();
+
 // Un color por jugador, según su puesto en la sala (igual en todas las pantallas).
 export const AVATAR_COLORS = ['#c4164a', '#2160dd', '#0a8055', '#b95b00', '#9a2cae', '#0b7285', '#5f3dc4', '#7a4b12', '#4a5568'];
 

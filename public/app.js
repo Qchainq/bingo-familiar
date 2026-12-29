@@ -1,6 +1,6 @@
 import {
   ALL_CELLS, AVATAR_COLORS, FAVORITES, GOAL_LABEL, GOAL_SETS, GOAL_WIN, GROUPS, LETTERS, MODES, MODE_GOALS, SPIN_MS,
-  baseUrl, esc, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg, pesos, roomUrl,
+  baseUrl, esc, initial, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg, pesos, roomUrl,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
 import { followRoom } from './comun/estado.js';
@@ -59,6 +59,14 @@ function ballHtml(num) {
   return `<span class="ball ball-${l}" title="${l} ${num}"><b>${num}</b></span>`;
 }
 
+// Hay navegadores que no dejan guardar nada (o ya no les cabe): se juega igual, sin recordar el nombre.
+function savedName() {
+  try { return localStorage.getItem('bingoName') || ''; } catch (e) { return ''; }
+}
+function saveName(name) {
+  try { localStorage.setItem('bingoName', name); } catch (e) { /* nada */ }
+}
+
 // ---------------------------------------------------------------------------
 // Sesión local: permite volver a la sala tras bloqueo del teléfono o recarga
 // ---------------------------------------------------------------------------
@@ -84,6 +92,13 @@ function readSession() {
 
 function clearSession() {
   try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* nada */ }
+}
+
+// Lo que se toca dentro de una sala. Sin conexión no se manda, y se dice: guardado para después llegaría
+// antes que uno mismo a la sala, y se perdería sin que nadie se entere.
+function act(event, data, done) {
+  if (socket.connected) return socket.emit(event, data, done);
+  toast('⚠️ Sin conexión: eso no se hizo. Reconectando…', 60000);
 }
 
 // Código del enlace o QR (/XXXX, o el de antes: ?room=XXXX) con el que se abrió la página, mientras no se use.
@@ -117,6 +132,7 @@ function resetLocal() {
   state.lastBallSeq = 0;
   state.markedFlash = new Map();
   state.announcedStart = false;
+  state.nearGoal = null;
   if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
   pendingMarks.clear();
   lastRoster = null;
@@ -159,18 +175,15 @@ function showView(name) {
   const changed = !$('view-' + name).classList.contains('active');
   ['home', 'lobby', 'game'].forEach((v) => $('view-' + v).classList.toggle('active', v === name));
   if (changed) goTop();
+  // De vuelta en la portada (lo quitaron, se cayó la sala): lo que estuviera abierto era de la sala.
+  if (changed && name === 'home') document.querySelectorAll('.overlay').forEach((el) => el.classList.add('hidden'));
   if (name === 'home') offerMoneyRoom();
   if (name === 'game') requestWakeLock();
   else releaseWakeLock();
 }
 
 function toast(msg, ms = 2600) {
-  let t = document.getElementById('toast');
-  if (!t) {
-    t = document.createElement('div');
-    t.id = 'toast';
-    document.body.appendChild(t);
-  }
+  const t = $('toast');
   t.innerHTML = draw(esc(msg));
   t.classList.add('show');
   clearTimeout(t._timer);
@@ -322,6 +335,7 @@ function startBallSpin(ball, seq) {
 // Habilita en el cartón los números ya anunciados por la voz.
 function revealBall(seq) {
   if (seq <= state.revealedSeq) return;
+  if (seq > (state.room ? state.room.ballSeq : 0)) return; // es de la ronda anterior: ya se empezó otra
   state.revealedSeq = seq;
   syncCardsCalled();
   render();
@@ -580,7 +594,7 @@ function renderPlayerList(r, roster) {
     const kick = state.isHost && !p.isHost
       ? `<button type="button" class="kick-btn" data-pid="${esc(p.pid)}" data-name="${esc(p.name)}" aria-label="Quitar a ${esc(p.name)} de la sala">${icon('close')}</button>` : '';
     const mic = p.isHost ? `<b class="mic" title="Cantor">${icon('mic')}</b>` : '';
-    return `<li class="${cls}${seen.has(p.pid) ? '' : ' new'}"><span class="avatar" style="background:${avatarColor(p)}">${esc((p.name[0] || '?').toUpperCase())}${mic}${winsBadge(p)}</span><span class="p-name">${esc(p.name)}</span><small>${status}</small>${kick}</li>`;
+    return `<li class="${cls}${seen.has(p.pid) ? '' : ' new'}"><span class="avatar" style="background:${avatarColor(p)}">${esc(initial(p.name))}${mic}${winsBadge(p)}</span><span class="p-name">${esc(p.name)}</span><small>${status}</small>${kick}</li>`;
   }).join('');
   if (!r.players.some((p) => !p.isHost)) {
     list.insertAdjacentHTML('beforeend', '<li class="empty-note">Aún no ha entrado nadie más. Comparte el código o el enlace.</li>');
@@ -610,6 +624,7 @@ function renderGame() {
     } else paintEmptyBall();
   }
   setText('calledCount', called.length);
+  if (!$('historyModal').classList.contains('hidden')) paintHistory();
   setText('roundStats', roundTime());
   setText('winStats', roundStatsLine());
   const board = r.players.filter((p) => p.wins).sort((x, y) => y.wins - x.wins);
@@ -653,7 +668,7 @@ function renderGame() {
   $('playerPanel').classList.toggle('hidden', boardOnly);
   $('boardPanel').classList.toggle('hidden', !boardOnly);
   // Jugador sin cartones (se reincorporó tarde): puede elegirlos aquí mismo.
-  const latePick = !boardOnly && state.cards.length === 0;
+  const latePick = !boardOnly && state.cards.length === 0 && !finished;
   $('latePick').classList.toggle('hidden', !latePick);
   const near = boardOnly ? null : closeness(r);
   if (boardOnly) renderBoard(called);
@@ -694,11 +709,15 @@ function renderGoal(r, mode, near) {
   const label = GOAL_LABEL[goal];
   const hot = !!(near && near.missing === 1);
   $('gameModeIcon').innerHTML = patternSvg(MODES.find((m) => m.id === goal) || mode);
-  setText('gameModeName', !goal ? '¡Terminó la ronda!'
-    : !near ? `Se juega: ${label}`
-      : hot && near.nums.size === 1 ? `¡Solo te falta el ${[...near.nums][0]}!`
-        : hot ? `${label}: ¡te falta 1!`
-          : near.missing ? `${label}: te faltan ${near.missing}` : `¡${label}!`); // 0: recién completado, mientras llega el premio
+  // El nombre se puede cortar si no cabe; cuántos faltan, nunca.
+  const [text, count] = !goal ? ['¡Terminó la ronda!']
+    : !near ? [`Se juega: ${label}`]
+      : hot && near.nums.size === 1 ? [`¡Solo te falta el ${[...near.nums][0]}!`]
+        : hot ? [label, ': ¡te falta 1!']
+          : near.missing ? [label, `: te faltan ${near.missing}`] : [`¡${label}!`]; // 0: recién completado, mientras llega el premio
+  const line = `<span>${text}</span>${count ? `<span>${count}</span>` : ''}`;
+  if ($('gameModeName').lastHtml !== line) $('gameModeName').innerHTML = $('gameModeName').lastHtml = line;
+  document.querySelector('.dock-mode').classList.toggle('long', !!count && label.length > 12);
   document.querySelector('.dock-mode').classList.toggle('hot', hot);
   if (hot && near.cells.size && state.nearGoal !== goal) {
     state.nearGoal = goal;
@@ -712,7 +731,9 @@ let startTimer = null;
 let lateCard = false;
 function showStartCard() {
   const mode = modeOf(state.room);
-  openStartCard(mode, mode.desc, state.directOnly ? 'Las balotas salen solas. Con «Pausa» las sacas tú.' : 'Cuando salga un número tuyo, tócalo.');
+  openStartCard(mode, mode.desc, state.directOnly ? 'Las balotas salen solas. Con «Pausa» las sacas tú.'
+    : state.spectator ? 'Esta ronda la miras.'
+      : !(myself() || {}).cardCount ? 'Elige tus cartones para entrar.' : 'Cuando salga un número tuyo, tócalo.');
 }
 // Entró con la partida empezada: qué se está jugando y qué pasa con lo que ya salió.
 function showLateCard(back) {
@@ -870,8 +891,14 @@ function renderCardTabs(area, near) {
 // Eventos del servidor
 // ---------------------------------------------------------------------------
 // Volver a la sala de la sesión guardada.
+let exits = 0; // cuántas veces ha salido: si salió mientras volvía, ya no se le devuelve
+let leftRoom = ''; // de cuál: una novedad de esa sala que venía en camino ya no aplica
 function rejoin(sess) {
+  const before = exits;
+  leftRoom = '';
   socket.emit('rejoinRoom', { roomId: sess.roomId, key: sess.key, copy: pozo.copyFor(sess.roomId) }, (resp) => {
+    if (before !== exits) return;
+    $('btnResume').classList.add('hidden'); // o ya volvió, o esa sala ya no existe
     if (!resp.ok) {
       const lostRoom = resp.error === 'room-gone';
       const lostPlayer = resp.error === 'player-gone';
@@ -879,7 +906,7 @@ function rejoin(sess) {
       resetLocal();
       showView('home');
       if (lostRoom) {
-        $('homeError').textContent = `La sala se perdió porque el servidor se reinició. Crea una sala nueva para volver a jugar.${pozo.lostMoney(sess.roomId)}`;
+        $('homeError').textContent = `La sala ${sess.roomId} ya se cerró. Entra a otra o crea una nueva.${pozo.lostMoney(sess.roomId, resp.settled)}`;
         offerMoneyRoom();
       } else if (lostPlayer) {
         $('homeError').textContent = 'Tu lugar en esa sala ya no existe. Vuelve a entrar con el código.';
@@ -895,6 +922,7 @@ function rejoin(sess) {
     state.directOnly = !!resp.directOnly;
     state.spectator = !!resp.spectator;
     state.name = resp.name || '';
+    setClock(resp);
     state.spinning = false;
     if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
     state.announcedStart = true; // al reingresar no se repite el anuncio de inicio
@@ -920,15 +948,17 @@ socket.on('connect', () => {
   // Tras un corte puede haber una versión nueva publicada: se vuelve a consultar. Y si estaba dormido, no contestó.
   if (connectedBefore || !serverInfo) loadServerInfo();
   connectedBefore = true;
-  if ($('toast')) $('toast').classList.remove('show'); // ya no aplica el "Conexión perdida"
+  $('toast').classList.remove('show'); // ya no aplica el "Conexión perdida"
   showWaking('');
-  const sess = readSession();
+  if (waiting && !$('btnJoin').disabled) return join(waiting.code, waiting.name, true); // se cortó mientras le confirmaban
+  // Primero, la sala de esta página: lo guardado puede ser de otra pestaña, o no estar si el navegador no guarda nada.
+  const sess = state.roomId ? { roomId: state.roomId, key: state.playerKey } : readSession();
   if (!sess) return;
-  // Se abrió el enlace de OTRA sala: no arrastrar a la anterior. Si esa partida sigue
-  // viva, se ofrece un botón para volver.
-  if (invitedRoom && invitedRoom !== sess.roomId) {
+  // Se abrió el enlace de OTRA sala, o escribió su código antes de que esto conectara: no arrastrar
+  // a la anterior. Si esa partida sigue viva, se ofrece un botón para volver.
+  if (!state.roomId && ((invitedRoom && invitedRoom !== sess.roomId) || $('btnJoin').disabled)) {
     socket.emit('checkSession', { roomId: sess.roomId, key: sess.key }, (resp) => {
-      if (!invitedRoom) return; // ya entró a otra sala mientras tanto
+      if (state.roomId) return; // ya entró a otra sala mientras tanto
       if (!resp.ok && !pozo.copyFor(sess.roomId)) return clearSession();
       $('btnResume').textContent = `Volver a mi sala ${sess.roomId}`;
       $('btnResume').classList.remove('hidden');
@@ -944,7 +974,9 @@ $('btnResume').addEventListener('click', () => {
   else clearInvite();
 });
 
+let waiting = null; // esperaba que le confirmaran que es esa persona: al volver se pide otra vez
 socket.on('disconnect', () => {
+  waiting = $('waitModal').classList.contains('hidden') ? null : lastJoin;
   joining(false);
   creating(false);
   toast('⚠️ Conexión perdida. Reconectando…', 60000); // se queda hasta que vuelva
@@ -984,9 +1016,15 @@ socket.on('connect_error', () => {
 });
 
 // Avisos: alguien se desconecta/vuelve/sale, o cambia el cantor.
+let rosterOf = '';
 function notifyRoster(data) {
   const players = data.players || [];
   const cur = new Map(players.map((p) => [p.pid, p]));
+  if (rosterOf !== data.id) { // otra sala: no se compara con la anterior
+    rosterOf = data.id;
+    lastRoster = null;
+    lastHostPid = null;
+  }
   if (lastRoster) {
     for (const [pid, p] of cur) {
       const old = lastRoster.get(pid);
@@ -1015,7 +1053,9 @@ function notifyScreens(old, data) {
   else toast(sings() ? '📺 La TV se desconectó: la voz vuelve a este celular.' : '📺 La TV se desconectó.', 4000);
 }
 
+let roundSeenAt = 0; // cuándo se vio aquí el comienzo de esta ronda
 followRoom(socket, (data) => {
+  if (data.id === leftRoom) return;
   notifyRoster(data);
   const before = state.room;
   state.room = data;
@@ -1023,6 +1063,14 @@ followRoom(socket, (data) => {
   notifyScreens(before, data);
   if (!data.screens) $('tvOn').classList.add('hidden');
   if (state.roomId) {
+    // Ya va otra ronda (quizá empezó mientras esta persona no estaba): lo de la anterior no aplica.
+    if (before && before.id === data.id && before.roundStartedAt !== data.roundStartedAt) {
+      state.winHighlight = null;
+      state.nearGoal = null;
+      pendingMarks.clear();
+      $('winOverlay').classList.add('hidden');
+      roundSeenAt = Date.now();
+    }
     if (data.state === 'lobby') {
       state.winHighlight = null;
       state.revealedSeq = 0;
@@ -1075,6 +1123,7 @@ socket.on('yourCards', (data) => {
 });
 
 socket.on('ballDrawn', (data) => {
+  if (!state.roomId) return; // salió en ese mismo instante
   if (data.ballSeq <= state.lastBallSeq) return;
   state.lastBallSeq = data.ballSeq;
   // Sigue el juego: el cartel del premio anterior no debe tapar los cartones.
@@ -1122,9 +1171,10 @@ $('winnerStrip').addEventListener('click', (e) => {
 });
 
 socket.on('winner', (data) => {
+  if (!state.roomId) return;
   const mine = showPrize(data.goal, data);
   hideStartCard();
-  if ($('toast')) $('toast').classList.remove('show');
+  $('toast').classList.remove('show');
   fanfare();
   buzz(mine ? [80, 60, 80, 60, 200] : 60);
   if (sings()) announceWin(data.goal, data.names || [data.name]);
@@ -1133,6 +1183,7 @@ socket.on('winner', (data) => {
 
 // A alguien le falta un solo número: que toda la mesa lo sepa.
 socket.on('almost', (data) => {
+  if (!state.roomId) return;
   if (sings()) announceAlmost();
   const me = myself();
   if (!me || me.pid === data.pid) return; // lo mío ya se ve en la barra y en el cartón
@@ -1182,7 +1233,10 @@ $('roleSelect').addEventListener('click', (e) => {
   const opt = e.target.closest('.role-opt');
   if (!opt) return;
   createRole = opt.dataset.play === 'true';
-  document.querySelectorAll('.role-opt').forEach((b) => b.classList.toggle('active', b === opt));
+  document.querySelectorAll('.role-opt').forEach((b) => {
+    b.classList.toggle('active', b === opt);
+    b.setAttribute('aria-pressed', String(b === opt));
+  });
 });
 
 // Mostrar la sección de "crear sala" solo si alguien quiere ser anfitrión
@@ -1210,7 +1264,7 @@ function myPrefs() {
 $('btnCreate').addEventListener('click', () => {
   const name = readName();
   if (!name) return;
-  localStorage.setItem('bingoName', name);
+  saveName(name);
   clearSession();
   creating(true);
   socket.emit('createRoom', { name, play: createRole, ...myPrefs() }, (resp) => {
@@ -1224,6 +1278,7 @@ $('btnCreate').addEventListener('click', () => {
     state.directOnly = !createRole;
     state.spectator = false;
     state.name = name;
+    setClock(resp);
     saveSession();
     clearInvite();
     showView('lobby');
@@ -1235,7 +1290,7 @@ $('btnJoin').addEventListener('click', () => {
   const code = $('codeInput').value.trim().toUpperCase();
   const name = readName();
   if (!name) return;
-  localStorage.setItem('bingoName', name);
+  saveName(name);
   if (!code) return ($('homeError').textContent = 'Escribe el código de la sala.');
   join(code, name);
 });
@@ -1253,7 +1308,11 @@ function joining(on) {
 }
 
 // `mine`: ya hay alguien con ese nombre en la sala, y dijo que es la misma persona.
+let lastJoin = null;
 function join(code, name, mine = false) {
+  waiting = null;
+  leftRoom = '';
+  lastJoin = { code, name };
   joining(true);
   socket.emit('joinRoom', { roomId: code, name, mine, ...myPrefs(), copy: pozo.copyFor(code) }, (resp) => {
     joining(false);
@@ -1263,7 +1322,7 @@ function join(code, name, mine = false) {
       return puesto.askIfMe(resp.taken, () => join(code, name, true));
     }
     if (!resp.ok) {
-      const lost = resp.gone ? pozo.lostMoney(code) : '';
+      const lost = resp.gone ? pozo.lostMoney(code, resp.settled) : '';
       $('homeError').textContent = lost ? `Esa sala ya no se puede recuperar.${lost}` : resp.error;
       return offerMoneyRoom();
     }
@@ -1275,6 +1334,7 @@ function join(code, name, mine = false) {
     state.directOnly = !!resp.directOnly; // volvió a su puesto y solo dirigía
     state.spectator = !!resp.spectator;
     state.name = resp.name || name;
+    setClock(resp);
     catchUpBalls();
     saveSession();
     clearInvite();
@@ -1285,7 +1345,7 @@ function join(code, name, mine = false) {
     syncVoice();
     render();
     if (resp.recovered && pozo.copyFor(code)) tellRecovered(resp);
-    else if (resp.late) showLateCard(resp.back || resp.returned);
+    else if (resp.late) showLateCard(resp.back);
     else if (resp.returned) puesto.helloAgain(resp);
     else if (state.isHost && state.room && state.room.screens) toast('🎤 Entraste de primero: tú diriges el juego.', 4000);
   });
@@ -1343,7 +1403,11 @@ document.addEventListener('fullscreenchange', () => {
 });
 
 function leaveRoomNow() {
-  socket.emit('leaveRoom', {});
+  pozo.noteLeaving();
+  exits++;
+  leftRoom = state.roomId;
+  // Con su sala y su clave: si no hay conexión, este aviso llega al volver, cuando el servidor ya no sabe quién es.
+  socket.emit('leaveRoom', { roomId: state.roomId, key: state.playerKey });
   clearSession();
   resetLocal();
   $('homeError').textContent = '';
@@ -1389,13 +1453,13 @@ $('playerList').addEventListener('click', (e) => {
   const name = btn.dataset.name || 'este jugador';
   const { pid = '' } = btn.dataset;
   ask(`¿Quitar a ${name}?`, 'Sale de la sala. Puede volver a entrar con el código.', 'Quitar', () => {
-    socket.emit('kickPlayer', { pid }, (resp) => toast(resp.ok ? `👋 ${name} salió de la sala` : resp.error));
+    act('kickPlayer', { pid }, (resp) => toast(resp.ok ? `👋 ${name} salió de la sala` : resp.error));
   });
 });
 
 // Elegir cartones: tocar un número ya los guarda (en la sala o al entrar tarde).
 function chooseCards(count, onError, onDone) {
-  socket.emit('setCards', { count }, (resp) => {
+  act('setCards', { count }, (resp) => {
     if (!resp.ok) return onError(resp.error);
     setText('lobbyError', '');
     if (onDone) onDone();
@@ -1410,7 +1474,7 @@ $('sharedCount').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-count]');
   if (!btn) return;
   const count = Number(btn.dataset.count);
-  socket.emit('setCardsPerPlayer', { count }, (resp) => {
+  act('setCardsPerPlayer', { count }, (resp) => {
     setText('lobbyError', resp.ok ? '' : resp.error);
     if (resp.ok) try { localStorage.setItem('bingoCards', String(count)); } catch (err) { /* nada */ }
   });
@@ -1429,7 +1493,7 @@ $('btnStart').addEventListener('click', () => {
   else startGame();
 });
 function startGame() {
-  socket.emit('startGame', {}, (resp) => {
+  act('startGame', {}, (resp) => {
     if (!resp.ok) {
       let msg = resp.error || '';
       if (Array.isArray(resp.missing) && resp.missing.length) {
@@ -1469,7 +1533,7 @@ function pickMode(e) {
   const btn = e.target.closest('.mode-opt');
   if (!btn) return;
   $('modeModal').classList.add('hidden');
-  socket.emit('setGameMode', { mode: btn.dataset.mode }, (resp) => {
+  act('setGameMode', { mode: btn.dataset.mode }, (resp) => {
     if (!resp.ok) toast(resp.error);
   });
 }
@@ -1477,7 +1541,7 @@ function pickMode(e) {
 $('voiceSelect').addEventListener('click', (e) => {
   const btn = e.target.closest('.voice-opt');
   if (!btn) return;
-  socket.emit('setVoice', { voice: btn.dataset.voice }, (resp) => {
+  act('setVoice', { voice: btn.dataset.voice }, (resp) => {
     if (!resp.ok) return toast(resp.error);
     try { localStorage.setItem('bingoCantor', btn.dataset.voice); } catch (err) { /* nada */ }
     testVoice(); // que el cantor escuche cómo suena la voz elegida
@@ -1490,8 +1554,8 @@ $('btnDraw').addEventListener('click', () => {
   // Evita que un doble clic sortee dos balotas y se pierda la voz/animación de la primera.
   if (state.spinning || state.drawPending) return;
   if (Date.now() - lastAutoTap < 700) return; // doble toque en "Pausa": este botón sale justo ahí
-  state.drawPending = true;
-  socket.emit('drawBall', {}, (resp) => {
+  state.drawPending = socket.connected;
+  act('drawBall', {}, (resp) => {
     state.drawPending = false;
     if (!resp.ok) toast(resp.error);
   });
@@ -1502,9 +1566,10 @@ $('btnDraw').addEventListener('click', () => {
 let lastAutoTap = 0;
 $('btnAuto').addEventListener('click', () => {
   if (Date.now() - lastAutoTap < 700) return; // un doble toque en "Pausa" no la quita
+  if (Date.now() - roundSeenAt < 1000) return; // ni uno en "Comenzar" la pone: sale en el mismo sitio
   lastAutoTap = Date.now();
   const on = !(state.room && state.room.autoDraw);
-  socket.emit('toggleAutoDraw', { on }, (resp) => {
+  act('toggleAutoDraw', { on }, (resp) => {
     if (!resp.ok) toast(resp.error);
     else if (!on) toast('En pausa: saca tú las balotas, o toca «Auto» para seguir.');
   });
@@ -1513,7 +1578,7 @@ $('btnAuto').addEventListener('click', () => {
 $('speedSelect').addEventListener('click', (e) => {
   const btn = e.target.closest('.speed-btn');
   if (!btn) return;
-  socket.emit('setAutoSpeed', { speed: btn.dataset.speed }, (resp) => {
+  act('setAutoSpeed', { speed: btn.dataset.speed }, (resp) => {
     if (!resp.ok) toast(resp.error);
   });
 });
@@ -1532,7 +1597,7 @@ function nextRound(keepCards) {
   lastRoundTap = Date.now();
   $('confirmModal').classList.add('hidden');
   $('plataModal').classList.add('hidden');
-  socket.emit('resetGame', { keepCards, start: true }, (resp) => {
+  act('resetGame', { keepCards, start: true }, (resp) => {
     if (!resp || !resp.ok || resp.error) toast((resp && resp.error) || 'No se pudo empezar otra ronda');
   });
 }
@@ -1551,7 +1616,7 @@ $('btnReset').addEventListener('click', () => {
 });
 $('btnConfirmClose').addEventListener('click', () => {
   $('confirmModal').classList.add('hidden');
-  socket.emit('resetGame', { keepCards: true }, (resp) => {
+  act('resetGame', { keepCards: true }, (resp) => {
     if (!resp || !resp.ok) return toast((resp && resp.error) || 'No se pudo volver a la sala');
     pozo.closeAccounts();
   });
@@ -1562,7 +1627,7 @@ $('btnConfirmOk').addEventListener('click', () => nextRound(false));
 // Volver a la sala de espera, para cambiar el modo, la voz o cuántos cartones.
 $('btnConfirmLobby').addEventListener('click', () => {
   $('confirmModal').classList.add('hidden');
-  socket.emit('resetGame', { keepCards: true }, (resp) => {
+  act('resetGame', { keepCards: true }, (resp) => {
     if (!resp || !resp.ok) toast((resp && resp.error) || 'No se pudo volver a la sala');
   });
 });
@@ -1660,10 +1725,13 @@ $('cardsArea').addEventListener('click', (e) => {
 });
 
 // Historial
-$('btnHistory').addEventListener('click', () => {
-  // Solo se muestran las balotas ya reveladas (sin arruinar el sorteo en curso).
+// (solo las ya reveladas, sin arruinar el sorteo en curso). Si está abierto, se le van sumando.
+function paintHistory() {
   const called = ((state.room && state.room.calledNumbers) || []).slice(0, state.revealedSeq);
   $('historyList').innerHTML = called.map(ballHtml).join('') || '<p class="recent-empty">Aún no han salido balotas</p>';
+}
+$('btnHistory').addEventListener('click', () => {
+  paintHistory();
   $('historyModal').classList.remove('hidden');
 });
 $('btnHistoryClose').addEventListener('click', () => $('historyModal').classList.add('hidden'));
@@ -1672,7 +1740,8 @@ $('btnWinClose').addEventListener('click', () => $('winOverlay').classList.add('
 // Cerrar overlays tocando fuera de la tarjeta
 ['winOverlay', 'historyModal', 'confirmModal', 'soundModal', 'inviteModal', 'tvModal', 'askModal', 'plataModal', 'qrModal', 'modeModal'].forEach((id) => {
   $(id).addEventListener('click', (e) => {
-    if (e.target === $(id)) $(id).classList.add('hidden');
+    if (e.target !== $(id) || (id === 'winOverlay' && !prizeSettled())) return; // salió de golpe: ese toque iba para el cartón
+    $(id).classList.add('hidden');
   });
 });
 
@@ -1684,7 +1753,7 @@ $('btnWinClose').addEventListener('click', () => $('winOverlay').classList.add('
 }, { capture: true, passive: true }));
 
 // Inicial
-$('nameInput').value = localStorage.getItem('bingoName') || '';
+$('nameInput').value = savedName();
 // iPhone no permite pantalla completa: el botón no se muestra donde no sirve.
 if (!document.fullscreenEnabled) document.body.classList.add('no-fullscreen');
 
@@ -1735,7 +1804,7 @@ document.querySelectorAll('.app-version').forEach((el) => el.addEventListener('c
 let typed = false;
 $('view-home').addEventListener('input', () => { typed = true; });
 function renewAlone(version) {
-  const busy = typed || state.roomId || readSession() || $('btnJoin').disabled || $('btnCreate').disabled;
+  const busy = typed || $('homeError').textContent || state.roomId || readSession() || $('btnJoin').disabled || $('btnCreate').disabled;
   try {
     if (busy || sessionStorage.getItem('bingoRenovada') === version) return;
     sessionStorage.setItem('bingoRenovada', version);
@@ -1797,16 +1866,29 @@ function setChatOpen(open) {
   }
 }
 
-function sendChat(text) {
+// `lost`: qué hacer si no se envió (devolver lo escrito, para no tener que escribirlo otra vez).
+function sendChat(text, lost = () => {}) {
   const t = String(text || '').trim();
   if (!t) return;
-  socket.emit('chatSend', { text: t }, (resp) => {
-    if (!resp || !resp.ok) toast((resp && resp.error) || 'No se pudo enviar el mensaje');
+  if (!socket.connected) {
+    lost();
+    return toast('⚠️ Sin conexión: el mensaje no se envió. Reconectando…', 60000);
+  }
+  socket.timeout(8000).emit('chatSend', { text: t }, (err, resp) => {
+    if (!err && resp && resp.ok) return;
+    lost();
+    toast((resp && resp.error) || 'No se pudo enviar el mensaje');
   });
 }
 
 socket.on('chatLog', (msgs) => {
+  const last = chatMessages.length ? chatMessages[chatMessages.length - 1].ts : 0;
   chatMessages = Array.isArray(msgs) ? msgs.slice(-60) : [];
+  // Tras un corte, lo que escribieron mientras tanto está sin leer.
+  if (state.roomId && !chatOpen) {
+    chatUnread += chatMessages.filter((m) => m.ts > last).length;
+    updateChatBadge();
+  }
   renderChat();
 });
 socket.on('chatMessage', (m) => {
@@ -1828,7 +1910,7 @@ $('chatForm').addEventListener('submit', (e) => {
   const t = inp.value.trim();
   if (!t) return;
   inp.value = '';
-  sendChat(t);
+  sendChat(t, () => { if (!inp.value) inp.value = t; });
 });
 // iPhone: el teclado no encoge la página, así que se sube el chat lo que mida.
 if (window.visualViewport) {
@@ -1851,10 +1933,13 @@ function fmtDur(ms) {
   const m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
+// Las horas las pone el servidor, y la de este celular puede estar corrida: se guarda la diferencia.
+let clockGap = 0;
+function setClock({ clock }) { if (clock) clockGap = clock - Date.now(); }
 function roundTime() {
   const r = state.room;
   if (!r || !r.roundStartedAt) return '';
-  return fmtDur((r.roundEndedAt || Date.now()) - r.roundStartedAt);
+  return fmtDur((r.roundEndedAt || Date.now() + clockGap) - r.roundStartedAt);
 }
 function roundStatsLine() {
   const balls = ((state.room && state.room.calledNumbers) || []).length;
@@ -1873,7 +1958,7 @@ function share(text, url) {
   const wa = `https://wa.me/?text=${encodeURIComponent(url ? `${text}\n${url}` : text)}`;
   if (navigator.share) {
     navigator.share({ title: 'Bingo Familiar', text, ...(url ? { url } : {}) }).catch((err) => {
-      if (err && err.name === 'AbortError') return;
+      if (err && /^(Abort|InvalidState)Error$/.test(err.name)) return; // se arrepintió, o tocó dos veces
       window.open(wa, '_blank', 'noopener');
     });
     return;
@@ -1929,7 +2014,7 @@ $('tvForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const code = $('tvCode').value.trim();
   if (code.length < 4) return setText('tvError', 'Escribe las 4 letras y números que muestra la TV.');
-  socket.emit('attachScreen', { code }, (resp) => {
+  act('attachScreen', { code }, (resp) => {
     setText('tvError', resp.ok ? '' : resp.error);
     if (!resp.ok) return;
     $('tvCode').blur();
@@ -1937,7 +2022,7 @@ $('tvForm').addEventListener('submit', (e) => {
   });
 });
 $('btnTvOff').addEventListener('click', () => {
-  socket.emit('detachScreens', {}, (resp) => {
+  act('detachScreens', {}, (resp) => {
     if (!resp.ok) return setText('tvError', resp.error);
     $('tvModal').classList.add('hidden');
   });
@@ -1981,18 +2066,22 @@ document.addEventListener('keydown', (e) => {
 // Jugar apostando (pozo.js)
 // ---------------------------------------------------------------------------
 pozo.setupPot({
-  socket, state, toast, ask, icon, myself, avatarColor, copyText, share, pop: popSound,
+  socket, act, state, toast, ask, icon, myself, avatarColor, copyText, share, pop: popSound,
   chooseCards: (count) => chooseCards(count, toast, showLateCard),
   showPrize: (goal) => { if (state.room && state.room.winners[goal]) showPrize(goal, state.room.winners[goal]); },
 });
 puesto.setupSeat({
-  socket, state, toast, ask, myself, avatarColor, joining, notice: () => { buzz([60, 50, 60]); chime(); },
+  socket, act, state, toast, ask, myself, avatarColor, joining, notice: () => { buzz([60, 50, 60]); chime(); },
 });
 // Se salió de una sala donde todavía tiene saldo: la portada ofrece volver a ella.
 function offerMoneyRoom() {
   const found = !readSession() && pozo.roomWithMoney();
   $('btnMoneyRoom').classList.toggle('hidden', !found);
-  if (found) $('btnMoneyRoom').textContent = `Volver a la sala ${found.roomId}: tienes ${pesos(found.balance)}`;
+  if (!found) return;
+  // De otro día, con la fecha: puede que ya se la hayan pasado y este celular no se haya enterado.
+  const at = new Date(found.at);
+  const when = at.toDateString() === new Date().toDateString() ? 'tienes' : `el ${at.getDate()}/${at.getMonth() + 1} tenías`;
+  $('btnMoneyRoom').textContent = `Volver a la sala ${found.roomId}: ${when} ${pesos(found.balance)}`;
 }
 $('btnMoneyRoom').addEventListener('click', () => {
   const found = pozo.roomWithMoney();

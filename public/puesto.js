@@ -2,7 +2,7 @@
 // Cada navegador guarda sus cosas aparte, y una página no puede saber que otro es el mismo celular.
 // Por eso, a quien escribe un nombre que ya está en la sala se le pregunta si es esa persona. Si hay
 // plata de por medio, o si alguien está usando ese puesto, además se lo confirman (reglas en server.js).
-import { esc, pesos } from './comun/juego.js';
+import { esc, initial, pesos } from './comun/juego.js';
 
 const $ = (id) => document.getElementById(id);
 const list = (names) => names.join(', ').replace(/, ([^,]*)$/, ' y $1');
@@ -60,7 +60,7 @@ export function renderClaims() {
   if (!shown) return;
   const own = shown.pid === me.pid;
   const player = r.players.find((p) => p.pid === shown.pid);
-  const html = `<span class="avatar" style="background:${player ? app.avatarColor(player) : 'var(--night-3)'}">${esc((shown.name[0] || '?').toUpperCase())}</span>`
+  const html = `<span class="avatar" style="background:${player ? app.avatarColor(player) : 'var(--night-3)'}">${esc(initial(shown.name))}</span>`
     + `<span class="claim-text"><b>${own ? '¿Eres tú?' : esc(shown.name)}</b><small>${own ? 'Alguien entra con tu nombre' : 'Quiere volver a su puesto'}</small></span><span class="claim-go">Ver</span>`;
   if ($('claimBar').dataset.html !== html) $('claimBar').innerHTML = html;
   $('claimBar').dataset.html = html;
@@ -76,7 +76,7 @@ function answer() {
   const { id, pid, name } = shown;
   const r = app.state.room;
   const own = pid === app.state.pid;
-  const reply = (ok) => app.socket.emit('claimAnswer', { id, ok }, (resp) => {
+  const reply = (ok) => app.act('claimAnswer', { id, ok }, (resp) => {
     if (!resp.ok) return app.toast(resp.error, 4000);
     if (!own) app.toast(ok ? `👋 ${name} volvió a su puesto.` : 'Listo: no entró.', 3000);
   });

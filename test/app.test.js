@@ -340,6 +340,7 @@ const win = async ({ page, room, ana, card }) => {
 test('en automático la barra deja solo "Pausa"; en manual vuelve "Sacar balota"', async () => {
   const { page, room } = await hosting();
   assert.equal(page.$('#gameActions').classList.contains('auto'), true);
+  await h.canPause(page);
   page.click('#btnAuto');
   await h.until('queda en manual', () => !page.$('#btnDraw').disabled);
   assert.equal(page.$('#gameActions').classList.contains('auto'), false);

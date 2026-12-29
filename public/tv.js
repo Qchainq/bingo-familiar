@@ -3,7 +3,7 @@
 // TV son viejos: aquí nada de funciones más nuevas (flatMap, Object.fromEntries, matchAll…).
 import {
   AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS, SPIN_MS,
-  baseUrl, esc, letterFor, modeOf, patternSvg, pesos, roomUrl,
+  baseUrl, esc, initial, letterFor, modeOf, patternSvg, pesos, roomUrl,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
 import { followRoom } from './comun/estado.js';
@@ -247,7 +247,7 @@ function render() {
 const ballHtml = (n, cls = '') => `<span class="ball c-${letterFor(n)} ${cls}"><b>${n}</b></span>`;
 const faceHtml = (r, p, cup = true) => {
   const color = AVATAR_COLORS[r.players.indexOf(p) % AVATAR_COLORS.length];
-  return `<span class="avatar" style="background:${color}">${esc((p.name[0] || '?').toUpperCase())}`
+  return `<span class="avatar" style="background:${color}">${esc(initial(p.name))}`
     + `${cup && p.wins ? `<i class="cup">${draw('🏆')}${p.wins}</i>` : ''}</span>`;
 };
 const hostOf = (r) => r.players.find((p) => p.isHost);
@@ -256,7 +256,7 @@ const moneyOf = (r, pid) => (r.pot ? r.pot.people.find((x) => x.pid === pid) : n
 const payNote = (r, p, x) => {
   if (r.pot.closing) return ['con', pesos(x.balance + x.sent)];
   if (x.resting) return ['', 'Descansa'];
-  return x.balance >= r.pot.price * (r.cardsPerPlayer || p.cardCount || 1) ? ['', pesos(x.balance)] : ['wait', 'Falta su plata'];
+  return x.balance >= r.pot.price * (r.cardsPerPlayer || p.cardCount || 1) ? ['', pesos(x.balance)] : ['wait', 'Sin plata'];
 };
 const patternOf = (r, goal) => patternSvg(MODES.find((m) => m.id === goal) || modeOf(r));
 

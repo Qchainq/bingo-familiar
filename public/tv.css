@@ -100,7 +100,8 @@ body { font-family: Figtree, system-ui, -apple-system, "Segoe UI", Roboto, sans-
 .fam.lleno .avatar { width: 4rem; height: 4rem; font-size: 2rem; }
 .fam.lleno .cup { left: 105%; bottom: -.3rem; }
 .fam.lleno b { margin-top: .45rem; line-height: 1.08; }
-.fam.lleno li small { display: none; } .fam.lleno .wait b { color: var(--sun); }
+.fam.lleno li small, .fam.lleno .wait small, .fam.lleno .con small { display: none; } .fam.lleno .wait b { color: var(--sun); }
+.con-pay .fam.lleno { grid-gap: .4rem; margin-top: .5rem; } .con-pay .fam.lleno .avatar { width: 3.7rem; height: 3.7rem; }
 .off .avatar { opacity: .45; } .fam .off small, .table .off b { color: var(--dim); }
 .fam .mas { background: var(--night-3); }
 .fam li.in { animation: join .5s cubic-bezier(.2,1.4,.5,1) backwards; }

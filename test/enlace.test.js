@@ -74,7 +74,11 @@ test('las personas reciben la misma página con o sin código, y lo demás no se
   assert.equal(room.headers.get('x-bingo'), home.headers.get('x-bingo'));
   assert.equal(await room.text(), await home.text());
   assert.ok((await (await get('/info', PHONE)).json()).version);
-  for (const url of ['/AB0D', '/ABCDE', '/ABC']) assert.equal((await get(url, PHONE)).status, 404, url);
+  for (const url of ['/AB0D', '/ABCDE', '/ABC']) { // no son salas: a la portada, no a un error
+    const resp = await get(url, PHONE);
+    assert.equal(resp.status, 200, url);
+    assert.equal(new URL(resp.url).pathname, '/', url);
+  }
 });
 
 test('el enlace corto llena el código y, al entrar, se quita de la dirección', async () => {

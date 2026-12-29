@@ -330,6 +330,9 @@ test('al final cada quien ve cuánto le toca, y quien guarda la plata va marcand
   press(ana, 'copy-llave');
   assert.equal(copied, '3150000000');
   await until('y ahora se marca', () => ana.$('#plataBox [data-do="paid"]'));
+  press(ana, 'paid'); // un doble toque en «Copiar llave» cae en «Ya le pasé», y no se ha pasado nada
+  await h.sleep(1050);
+  assert.equal(account(room, 'Freddy').balance, 11000, 'sigue por pagar');
   press(ana, 'paid');
   await has(freddy, '#plataBox', 'Ana ya te pasó $11.000');
   await has(ana, '#plataBox', 'Ya le pasaste a todos');
@@ -344,8 +347,10 @@ test('al final cada quien ve cuánto le toca, y quien guarda la plata va marcand
   press(ana, 'unpaid');
   ana.click('#btnAskYes');
   await until('pendiente otra vez', () => ana.$('#plataBox [data-do="copy-llave"]'));
+  await h.sleep(1050);
   press(ana, 'copy-llave');
   await until('por marcar', () => ana.$('#plataBox [data-do="paid"]'));
+  await h.sleep(1050);
   press(ana, 'paid');
   await until('puede terminar', () => ana.$('#plataBox [data-do="end"]'));
   press(ana, 'end');
@@ -517,7 +522,7 @@ test('si la sala no se puede recuperar, el celular dice cuánto saldo tenía', a
   }
   crash(room);
   await until('Freddy en la portada', () => freddy.view() === 'home');
-  assert.match(freddy.text('#homeError'), /La sala se perdió.*Tu saldo era de \$10\.000: díselo a quien guarda la plata\./);
+  assert.match(freddy.text('#homeError'), /La sala \w{4} ya se cerró.*Tu saldo era de \$10\.000: díselo a quien guarda la plata\./);
   assert.equal(freddy.visible('#btnMoneyRoom'), false, 'no ofrece volver a donde no se puede');
   const store = { bingoPozo: JSON.stringify({ [room.id]: { copy: 'x', at: Date.now(), name: 'Luis', balance: 4000 } }) };
   const luis = track(await h.openPage('/', { name: 'Luis', store }));
@@ -625,7 +630,7 @@ test('en la TV, con empate dice cuánto es para cada uno, y quien solo dirige no
   find(room, 'Ana').cards = [];
   await ana.send('setGameMode', { mode: 'esquinas' });
   await ana.send('setPot', { on: true, price: 1000, buyIn: 10000 });
-  await has(tv, '#fam', 'Falta su plata');
+  await has(tv, '#fam', 'Sin plata');
   assert.match(tv.$$('#fam li')[0].textContent, /Ana.*Dirige/);
   for (const c of [freddy, luis]) await ana.send('potCash', { pid: c.pid, amount: 10000 });
   await h.startManual(ana);
@@ -648,7 +653,7 @@ test('la TV muestra cuánto vale cada premio, cuánto se lleva quien gana y los 
   }
   await all[0].send('setPot', { on: true, price: 1000, buyIn: 10000, first: 30 });
   await has(tv, '#foot', 'Cada cartón vale $1.000. Ana comienza desde su celular.');
-  await until('faltan dos', () => tv.$$('#fam li').filter((li) => li.textContent.includes('Falta su plata')).length === 2);
+  await until('faltan dos', () => tv.$$('#fam li').filter((li) => li.textContent.includes('Sin plata')).length === 2);
   for (const c of all.slice(1)) { await c.send('potSent', {}); await all[0].send('potConfirm', { pid: c.pid, amount: 10000 }); }
   await until('ya están', () => tv.$$('#fam li').every((li) => li.textContent.includes('$10.000')));
   await h.startManual(all[0]);

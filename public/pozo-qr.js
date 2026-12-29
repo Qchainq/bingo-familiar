@@ -127,7 +127,8 @@ export function pickQr() {
   $('qrFile').click();
 }
 function upload(image, quiet) {
-  app.socket.emit('potQr', { image }, (resp) => {
+  if (quiet && !app.socket.connected) return;
+  app.act('potQr', { image }, (resp) => {
     if (!resp.ok) { if (!quiet) app.toast(resp.error, 4000); return; }
     if (ask.isKeeper()) write(MINE, image);
     if (!quiet) { openQr(); app.toast('✅ QR listo: ya lo ven todos. Revisa que sea el tuyo.', 4000); }
@@ -215,7 +216,7 @@ export function setupQr(shared, tools) {
   $('btnQrChange').addEventListener('click', pickQr);
   $('btnQrRemove').addEventListener('click', () => app.ask('¿Quitar el QR?', 'Los demás ya no lo van a ver.', 'Quitarlo', () => {
     if (ask.isKeeper()) write(MINE, '');
-    app.socket.emit('potQr', { image: '' }, (resp) => { if (!resp.ok) app.toast(resp.error, 4000); });
+    app.act('potQr', { image: '' }, (resp) => { if (!resp.ok) app.toast(resp.error, 4000); });
   }));
 }
 export function forgetQr() { keep({ id: '', image: '', url: '' }); askedAt = 0; offered = ''; closeQr(); }

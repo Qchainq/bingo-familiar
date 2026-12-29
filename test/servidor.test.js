@@ -356,12 +356,21 @@ test('otra ronda en modo Libre: cada quien conserva su cantidad y quien miraba e
   assert.equal((await eva.send('setCards', { count: 2 })).ok, true);
   assert.deepEqual(amounts(host.roomId), { Ana: 1, Luis: 3, Eva: 2 });
 
-  // Si alguien no tiene cartones no se puede empezar: queda en la sala y se dice por qué.
+  // Si alguien no alcanzó a elegir los suyos, los demás no esperan: los elige con la ronda empezada.
   const room = h.rooms.get(host.roomId);
-  [...room.players.values()].find((p) => p.name === 'Eva').cards = [];
-  const r = await host.send('resetGame', { keepCards: true, start: true });
-  assert.equal(r.started, false);
-  assert.match(r.error, /Eva/);
+  const named = (name) => [...room.players.values()].find((p) => p.name === name);
+  named('Eva').cards = [];
+  assert.equal((await host.send('resetGame', { keepCards: true, start: true })).started, true);
+  assert.equal(named('Eva').spectator, false, 'puede elegir');
+  assert.equal((await eva.send('setCards', { count: 1 })).ok, true);
+  // Pero en la sala de espera sí hace falta, y se dice quién falta.
+  named('Eva').cards = [];
+  await host.send('resetGame', { keepCards: true });
+  const r = await host.send('startGame');
+  assert.deepEqual([r.ok, r.missing], [false, ['Eva']]);
+  // Y si nadie tiene cartones, no hay con qué empezar.
+  for (const p of room.players.values()) p.cards = [];
+  assert.match((await host.send('resetGame', { keepCards: true, start: true })).error, /Nadie/);
   assert.equal(room.state, 'lobby');
 });
 

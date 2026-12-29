@@ -119,7 +119,7 @@ De entrada se juega **sin apostar**, como siempre. En la sala, el cantor puede m
 3. **Cada ronda se paga sola:** al comenzar, a cada quien se le descuenta lo de sus cartones, y a quien gana se le suma el premio. Con una sola transferencia se juegan varias rondas.
 4. **Al final, *Cerrar las cuentas*** dice cuánto pasarle a cada quien, con su llave para copiar. *Mandar el resumen al grupo* lo comparte, sin las llaves de nadie.
 
-La **llave** puede ser el celular, el documento, el correo, la que da el banco (empieza por `@`) o el código de un comercio.
+La **llave** puede ser el celular, el documento, el correo, la que da el banco (empieza por `@`) o el código de un comercio. Para quitarla se borra y se toca *Listo*: entonces le pasan con el QR o en efectivo.
 
 El **QR** es opcional. Lo sube el cantor, o quien guarda la plata, desde *Subir tu QR de Bre-B*: basta una captura de pantalla de la app del banco, y la página recorta sola el código (así no se ve el saldo ni nada más de la captura). Lo ven todos en su celular —para escanearlo o guardarlo en sus fotos— y sale grande en la TV mientras se espera. Si cambia quien guarda la plata, el QR se quita.
 
@@ -158,7 +158,7 @@ Si varias personas completan la jugada **con la misma balota, comparten el premi
 |---|---|
 | 🎤 **Cantor** | Crea la sala, elige modo y voz, saca las balotas, reinicia la ronda. Puede **dirigir y jugar** o **solo dirigir**. |
 | 🎫 **Jugador** | Recibe sus cartones (o los elige, en modo Libre) y marca los números. |
-| 👀 **Espectador** | Entra cuando la ronda ya se ganó o se está acabando. Ve la partida en vivo (balota actual, tablero con los 75 números, chat, ganador) pero no marca ni reclama. En la siguiente ronda recibe la misma cantidad de cartones que los demás (o los elige, en modo Libre) y pasa a jugar. |
+| 👀 **Espectador** | Entra cuando la ronda ya se ganó o se está acabando, o no alcanzó a elegir cartones antes de eso (modo Libre). Ve la partida en vivo (balota actual, tablero con los 75 números, chat, ganador) pero no marca ni reclama. En la siguiente ronda recibe la misma cantidad de cartones que los demás (o los elige, en modo Libre) y pasa a jugar. |
 | 📺 **TV** | Muestra la sala en grande y canta. No juega ni dirige. |
 
 ### Formas de ganar
@@ -225,15 +225,16 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - 😂 **Reacciones** durante la partida (👏 🎉 😂 😱 ❤️): vuelan por la pantalla de todos. Los jugadores las tienen abajo; el cantor, en el botón 😀.
 - 💬 **Chat corto** (botón arriba a la derecha): mensajes (máx. 120 caracteres, últimos 60).
 - 📳 **Sonido y vibración** al marcar un número y cuando te falta uno (el iPhone no permite vibrar desde una página web).
-- 📤 **Compartir enlace** (lobby y juego): menú de compartir del móvil o WhatsApp → `…/F4K7` (los de antes, `…/?room=F4K7`, siguen sirviendo). En WhatsApp sale una tarjeta con la imagen `compartir.jpg`, quién invita y el código; la arma `preview` en `server.js`, pensada para la dirección de internet: con la de la Wi‑Fi de la casa puede que WhatsApp no la muestre. Durante la partida muestra también el QR y el código, para que entre alguien más.
+- 📤 **Compartir enlace** (lobby y juego): menú de compartir del móvil o WhatsApp → `…/F4K7` (los de antes, `…/?room=F4K7`, siguen sirviendo). Si llega con algo pegado, como un punto o una barra, igual abre la sala; una dirección que no existe lleva a la portada. En WhatsApp sale una tarjeta con la imagen `compartir.jpg`, quién invita y el código; la arma `preview` en `server.js`, pensada para la dirección de internet: con la de la Wi‑Fi de la casa puede que WhatsApp no la muestre. Durante la partida muestra también el QR y el código, para que entre alguien más.
 - 🔔 **Avisos**: *"X se desconectó"*, *"X volvió"*, *"X salió"*, *"🎤 Ahora dirige: X"*.
 - ⏱ **Estadísticas de ronda**: cronómetro en vivo y, al ganar, *"2:30 · 38 balotas"*.
 - 👀 **Espectadores** (ver arriba).
 - 🚪 **Salir** desde cualquier pantalla (botón en el lobby y en la barra del juego); siempre pregunta antes.
 - ✕ **Quitar jugadores** desde el lobby (solo el cantor; pide confirmación).
 - 🔁 **Reconexión**: si el móvil se bloquea y vuelve, se reincorpora con sus cartones y marcas. Si se cayeron todos (p. ej. la Wi‑Fi), al volver alguien las balotas siguen saliendo solas.
-- 👑 **Cantor**: si se desconecta se le esperan 20 segundos (recargar la página no le quita el mando); si no vuelve, el rol pasa temporalmente a otro; **cuando el creador vuelve, recupera el rol**. Si el creador sale con 🚪, el rol queda para el nuevo cantor.
-- ⏳ **Si la sala se pierde** (p. ej. reinicio de Render) y se jugaba sin apostar, la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
+- 👑 **Cantor**: si se desconecta se le esperan 20 segundos (recargar la página no le quita el mando); si no vuelve, el rol pasa temporalmente a otro (si nadie más está conectado, al primero que llegue, aunque esté mirando); **cuando el creador vuelve, recupera el rol**. Si el creador sale con 🚪, el rol queda para el nuevo cantor.
+- ⏳ **Si la sala se pierde** (p. ej. reinicio de Render) y se jugaba sin apostar, la app avisa: *"La sala F4K7 ya se cerró. Entra a otra o crea una nueva."*.
+- 📴 **Sin conexión**: las marcas del cartón se guardan y se envían al volver. Lo demás (sacar balota, escribir en el chat, anotar plata) no se hace a medias: avisa, y lo escrito queda ahí para enviarlo después.
 - ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = pausa / automático · `Esc` = cerrar modales/chat.
 - 📱 **PWA**: `manifest.webmanifest` (iconos, uno aparte con margen para el recorte redondo de Android, y capturas `instalar-*.jpg`) + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
 - 😴 **Abre aunque el servidor duerma** (`sw.js`): la portada siempre se pide a la red, para tener la última versión. Si en 2,5 segundos no contesta el bingo, o contesta la página de espera de Render, se abre la que quedó guardada. El servidor firma la suya con `X-Bingo` y así se distinguen. Lo que se toque mientras tanto (*Unirme*, *Crear sala*) se hace al conectar, una sola vez. Si resulta que ya hay otra versión, la portada se renueva sola, salvo que estén escribiendo. Solo funciona con https o en `localhost`: por Wi‑Fi, con la dirección de la Mac, no se activa.
@@ -316,10 +317,13 @@ test/tv.test.js           Pruebas de la TV: servidor, pantalla y celular conecta
 test/pozo.test.js         Pruebas de las cuentas: que la plata siempre cuadre, y recuperar la sala
 test/pozo-pantallas.test.js  Pruebas de jugar apostando en los celulares y la TV
 test/figuras.test.js      Pruebas de las formas de ganar
+test/dos-pestanas.test.js  Pruebas de la sala abierta en dos pestañas
 test/puesto.test.js       Pruebas de que nadie salga repetido en la lista
 test/enlace.test.js       Pruebas del enlace corto, la tarjeta de WhatsApp y los iconos
 test/liviano.test.js      Pruebas de lo que pesa cada cosa y de abrir con el servidor dormido
 test/foto-qr.test.js      Pruebas de encontrar el QR dentro de una captura
+test/repaso.test.js       Fallos que salieron al revisar todo el juego, para que no vuelvan
+test/repaso-plata.test.js  Lo mismo, de la plata, la TV y la voz
 test/helpers.js           Utilidades de las pruebas
 render.yaml               Blueprint de Render
 package.json              Versión, dependencias y scripts (start, build, test)
@@ -336,6 +340,6 @@ package.json              Versión, dependencias y scripts (start, build, test)
 
 ### API de eventos (Socket.IO, resumen)
 
-`createRoom`, `joinRoom`, `checkSession`, `rejoinRoom`, `leaveRoom`, `setCards`, `setCardsPerPlayer`, `setGameMode`, `setVoice`, `startGame`, `drawBall`, `toggleAutoDraw`, `setAutoSpeed`, `markCell`, `claimBingo`, `resetGame`, `kickPlayer`, `chatSend`, `react`, `openScreen`, `screenVoice`, `attachScreen`, `detachScreens`
+`createRoom`, `joinRoom`, `claimAnswer`, `claimCancel`, `checkSession`, `rejoinRoom`, `leaveRoom`, `setCards`, `setCardsPerPlayer`, `setGameMode`, `setVoice`, `startGame`, `drawBall`, `toggleAutoDraw`, `setAutoSpeed`, `markCell`, `claimBingo`, `resetGame`, `kickPlayer`, `chatSend`, `react`, `openScreen`, `screenVoice`, `attachScreen`, `detachScreens`
 Apostando: `setPot`, `setKeeper`, `potSent`, `potUnsent`, `potLlave`, `potQr`, `potQrBack`, `getPotQr`, `potConfirm`, `potCash`, `potRest`, `potClose`, `potPaid`, `potEnd`
 → Emite: `roomUpdate`, `roomChange`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`, `screenRoom`, `money`, `potCopy`, `potLlaves`.

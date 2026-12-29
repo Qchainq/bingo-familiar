@@ -227,8 +227,11 @@ async function joinWithPage(roomId, name, options) {
   return page;
 }
 
+// "Pausa" no responde en el primer segundo: puede ser el segundo toque de "Comenzar", que estaba ahí.
+const canPause = (page) => sleep(Math.max(0, page.inside.state.room.roundStartedAt + 1100 - Date.now()));
 // "Pausa" y a sacarlas a mano. Tras tocarla, "Sacar balota" no responde por un momento.
 async function pausePage(page) {
+  await canPause(page);
   page.click('#btnAuto');
   await until('queda en manual', () => !page.$('#btnDraw').disabled);
   await sleep(720);
@@ -236,5 +239,5 @@ async function pausePage(page) {
 
 module.exports = {
   TIMING, AUTO_SPEEDS, rooms, sleep, until, start, stop, client, createRoom, joinRoom,
-  startManual, pausePage, tiedGame, draw, mark, numsOf, openDom, openPage, joinWithPage, openTv, screen, winCorners, kick, baseUrl: () => base,
+  startManual, canPause, pausePage, tiedGame, draw, mark, numsOf, openDom, openPage, joinWithPage, openTv, screen, winCorners, kick, baseUrl: () => base,
 };

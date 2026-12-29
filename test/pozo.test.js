@@ -472,6 +472,60 @@ test('si vuelve primero alguien con una copia vieja, manda la más nueva', async
   assert.equal(balance(freddy3), 18000);
 });
 
+test('con la copia nueva llegan también los cartones que se fijaron, y nadie queda repetido', async () => {
+  const { ana, all: [, freddy, luis], room } = await betting(['Ana', 'Freddy', 'Luis']);
+  await ok(ana, 'potCash', { pid: luis.pid, amount: balance(luis), back: true }); // Luis, sin saldo: si tarda, sale de la lista
+  await until('Freddy la tiene', () => sealer.open(lastCopy(freddy)).pot.accounts.some((a) => a.pid === luis.pid && a.balance === 0));
+  const old = lastCopy(freddy);
+  await ok(ana, 'setCardsPerPlayer', { count: 3 });
+  await ok(ana, 'potCash', { pid: freddy.pid, amount: 1000 });
+  await until('Ana tiene la nueva', () => sealer.open(lastCopy(ana)).game.cardsPerPlayer === 3 && sealer.open(lastCopy(ana)).ver > sealer.open(old).ver);
+  const fresh = lastCopy(ana);
+  crash(room);
+  h.TIMING.away = 60;
+  try {
+    const freddy2 = await comesBack(freddy, old);
+    freddy2.socket.on('yourCards', (d) => { freddy2.dealt = d.cards.length; });
+    const now = rooms.get(room.id);
+    await until('Luis sale de la lista', () => now.away.has(luis.key));
+    await comesBack(ana, fresh);
+    assert.deepEqual([...now.players.values()].map((p) => [p.name, p.cards.length]).sort(), [['Ana', 3], ['Freddy', 3], ['Luis', 3]]);
+    await until('Freddy ve los tres', () => freddy2.dealt === 3);
+    assert.equal(now.away.size, 0);
+  } finally { h.TIMING.away = 120000; }
+});
+
+test('quien salió y volvió a entrar no queda repetido al recuperar con una copia vieja y después una nueva', async () => {
+  const { ana, all: [, freddy, luis], room } = await betting(['Ana', 'Freddy', 'Luis']);
+  await upToDate(room, freddy);
+  const old = lastCopy(freddy);
+  await luis.send('leaveRoom');
+  const again = await client();
+  const r = await again.send('joinRoom', { roomId: room.id, name: 'Luis', device: 'cel-Luis', copy: null });
+  assert.deepEqual([r.ok, r.pid, r.key === luis.key], [true, luis.pid, false], 'su misma cuenta, en otro puesto');
+  await ok(ana, 'potCash', { pid: luis.pid, amount: 3000 });
+  await until('Ana tiene la nueva', () => sealer.open(lastCopy(ana)).pot.accounts.some((a) => a.pid === luis.pid && a.balance === 13000));
+  const fresh = lastCopy(ana);
+  const list = () => [...rooms.get(room.id).players.values()].map((p) => p.name).sort();
+
+  crash(room);
+  await comesBack(freddy, old);
+  await comesBack(ana, fresh);
+  assert.deepEqual(list(), ['Ana', 'Freddy', 'Luis']);
+  const luis2 = await comesBack({ roomId: room.id, key: r.key }, fresh);
+  assert.deepEqual([luis2.ok, luis2.pid, balance(luis2)], [true, luis.pid, 13000]);
+
+  // Si ya está adentro con el puesto de antes, ese es el que vale: no se le saca ni se le duplica.
+  crash(rooms.get(room.id));
+  await comesBack(freddy, old);
+  const luis3 = await comesBack(luis, old);
+  assert.equal(luis3.ok, true);
+  await comesBack(ana, fresh);
+  assert.deepEqual(list(), ['Ana', 'Freddy', 'Luis']);
+  assert.equal(balance(luis3), 13000);
+  squares(rooms.get(room.id));
+});
+
 test('en la sala recuperada, un corte de conexión no cambia nada', async () => {
   const { ana, all: [, freddy, luis], room } = await betting(['Ana', 'Freddy', 'Luis']);
   for (const c of [ana, freddy, luis]) await upToDate(room, c);

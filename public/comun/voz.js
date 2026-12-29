@@ -148,7 +148,8 @@ function speak(text, onStart, onEnd) {
     if (onEnd) u.onend = onEnd;
     speechSynthesis.cancel();
     speechSynthesis.speak(u);
-  } catch (e) { /* sin síntesis de voz */ }
+    return true;
+  } catch (e) { return false; } // sin síntesis de voz
 }
 
 function speakBall(letter, num, onStart) {
@@ -376,7 +377,15 @@ function sayInOrder([step, ...rest]) {
   const device = () => {
     stopCurrentVoice();
     const turn = ++voiceTurn;
-    speak(step.text, null, () => { if (turn === voiceTurn) next(); });
+    let done = false;
+    const ended = () => {
+      if (done || turn !== voiceTurn) return;
+      done = true;
+      next();
+    };
+    // Hay TV sin voz propia, y otras que nunca avisan que terminaron: que igual se diga lo que sigue.
+    if (speak(step.text, null, ended)) setTimeout(ended, 2000 + step.text.length * 90);
+    else ended();
   };
   if (step.clip) playVoiceFile(step.clip, { onFail: device, onEnd: next });
   else device();

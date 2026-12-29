@@ -69,7 +69,6 @@ const sum = (obj) => Object.values(obj).reduce((a, b) => a + b, 0);
 function deposit(acc, amount) {
   acc.put += amount;
   acc.balance += amount;
-  acc.pending = 0;
 }
 function withdraw(acc, amount) {
   acc.took += amount;
