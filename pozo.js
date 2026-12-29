@@ -11,11 +11,27 @@ const STEP = 100; // todo va en múltiplos de $100: así cualquier porcentaje da
 const LIMITS = { price: 100000, money: 5000000 };
 
 const isMoney = (n, max = LIMITS.money) => Number.isInteger(n) && n >= STEP && n <= max && n % STEP === 0;
-// Celular de Colombia: 10 números que empiezan por 3. '' si no lo es.
-function cleanPhone(value) {
-  const digits = String(value || '').replace(/\D/g, '').replace(/^57(?=3\d{9}$)/, '');
-  return /^3\d{9}$/.test(digits) ? digits : '';
+// Llave de Bre-B: el celular, el documento, el correo, la que da el banco (empieza por @) o el código
+// de un comercio. '' si no se parece a ninguna. (La misma regla está en public/pozo.js.)
+function cleanLlave(value) {
+  const text = String(value || '').trim();
+  if (text.length > 90) return '';
+  if (text[0] === '@') return /^@[a-z0-9ñ._-]{3,}$/i.test(text.replace(/\s/g, '')) ? text.replace(/\s/g, '') : '';
+  if (text.includes('@')) return /^[^\s@<>"'`&]+@[^\s@<>"'`&]+\.[a-z]{2,}$/i.test(text) ? text.toLowerCase() : '';
+  const digits = text.replace(/[\s.()+-]/g, '').replace(/^57(?=3\d{9}$)/, '');
+  if (/^3(\d{8}|\d{10,})$/.test(digits)) return ''; // un celular al que le falta o le sobra un número
+  return /^\d{6,12}$/.test(digits) ? digits : '';
 }
+// El QR para recibir la plata: una imagen que la página ya recortó y achicó. '' si no lo es.
+const QR_MAX = 300000;
+function cleanQr(value) {
+  if (typeof value !== 'string' || value.length > QR_MAX) return '';
+  const [, type, data] = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value) || [];
+  if (!data) return '';
+  const start = Buffer.from(data.slice(0, 16), 'base64').toString('hex');
+  return start.startsWith(type === 'png' ? '89504e470d0a1a0a' : 'ffd8ff') ? value : '';
+}
+const qrId = (image) => crypto.createHash('sha256').update(image).digest('hex').slice(0, 32);
 
 function newPot(old = {}) {
   return {
@@ -25,6 +41,7 @@ function newPot(old = {}) {
     buyIn: old.buyIn === undefined ? 10000 : old.buyIn, // con cuánto entra cada quien; 0 = libre
     first: old.first || 30, // con dos premios, el porcentaje del primero
     keeper: old.keeper || null, // quién guarda la plata (su pid)
+    qr: old.qr || '', // la huella de su QR de Bre-B (la imagen va aparte: pesa mucho para la copia)
     rounds: 0, // rondas jugadas con plata
     closing: false, // se están cerrando las cuentas
     accounts: new Map(), // pid -> cuenta
@@ -36,7 +53,7 @@ function newPot(old = {}) {
 function accountOf(pot, player) {
   let acc = pot.accounts.get(player.pid);
   if (!acc) {
-    acc = { pid: player.pid, name: player.name, phone: '', put: 0, took: 0, balance: 0, pending: 0, sent: 0, auto: false };
+    acc = { pid: player.pid, name: player.name, llave: '', put: 0, took: 0, balance: 0, pending: 0, sent: 0, auto: false };
     pot.accounts.set(player.pid, acc);
   }
   return acc;
@@ -165,6 +182,6 @@ function loadSecret(dir, env = process.env) {
 }
 
 module.exports = {
-  LIMITS, STEP, isMoney, cleanPhone, newPot, accountOf, balanceOf, hasMoves, held, inPlay, sum, deposit, withdraw,
+  LIMITS, STEP, isMoney, cleanLlave, cleanQr, qrId, newPot, accountOf, balanceOf, hasMoves, held, inPlay, sum, deposit, withdraw,
   seatKeeper, openRound, stake, award, endRound, makeSealer, loadSecret,
 };

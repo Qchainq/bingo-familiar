@@ -1,6 +1,6 @@
 // El sonido del juego y la voz que canta (funcionan sin internet). Los usan el celular
 // (app.js) y la TV (tv.js), así que se dice lo mismo y en el mismo momento en los dos.
-import { modeOf, MODE_GOALS_CLIENT } from './juego.js';
+import { modeOf, MODE_GOALS } from './juego.js';
 
 let state = { room: null, spinning: false, lastBallSeq: 0 }; // la partida de quien usa este archivo
 let soundMode = () => 'silencio'; // qué suena aquí: 'voz', 'efectos' o 'silencio'
@@ -380,7 +380,7 @@ function sayInOrder([step, ...rest]) {
 // El premio se canta apenas termina el número, sin cortarlo.
 export function announceWin(goal, winners) {
   singing.almost = false;
-  const goals = MODE_GOALS_CLIENT[modeOf(state.room).id];
+  const goals = MODE_GOALS[modeOf(state.room).id];
   const opening = winners.length > 1 ? { clip: 'gana-empate', text: '¡Hubo empate! ¡Felicidades!' }
     : goal === goals[goals.length - 1] ? { clip: 'gana-bingo', text: '¡Bingo, bingo! ¡Felicidades!' }
       : { clip: 'gana-linea', text: '¡Línea, línea! ¡Felicidades!' };

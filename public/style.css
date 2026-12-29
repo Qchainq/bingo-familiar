@@ -353,6 +353,15 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .mode-opt.wide { grid-column: span 2; font-size: 14px; }
 .mode-opt.active { background: #fff; box-shadow: inset 0 0 0 3px var(--cta); }
 .mode-current { grid-column: 1 / -1; flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 60px; padding: 8px 14px; font-size: 17px; text-align: left; }
+#btnAllModes { min-height: 48px; margin-top: 8px; }
+#modeModal .overlay-card { display: flex; flex-direction: column; }
+#modeAll { flex: 1 1 auto; min-height: 0; margin: 0 -16px calc(-16px - var(--bottom)); padding: 0 16px calc(16px + var(--bottom)); overflow: hidden auto; overscroll-behavior: contain; }
+#modeAll h3 { margin-top: 18px; font-size: 16px; font-weight: 900; }
+#modeAll h3:first-child { margin-top: 10px; }
+#modeAll .mode-select { margin-top: 8px; }
+#modeAll .wide { grid-column: auto; font-size: 13px; }
+.mode-select.letters { grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); }
+.letters .mode-opt { min-height: 72px; gap: 4px; font-size: 15px; }
 /* Dibujo del patrón que gana, como en un cartón en miniatura */
 .pattern { flex: none; width: 38px; height: 38px; }
 .pattern rect { fill: #cfc5e8; }
@@ -395,10 +404,13 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .pot-bar small { font-size: 13px; font-weight: 700; }
 .pot-bar div:first-child { background: var(--I); } .pot-bar div:last-child { background: #c2185b; }
 .pot-keeper { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 9px 12px; border-radius: 14px; text-align: left; background: var(--paper-2); box-shadow: inset 0 0 0 1.5px var(--line); }
-.pot-keeper span:not(.av) { flex: 1; min-width: 0; }
+.pot-keeper span:not(.av):not(.qr-spot) { flex: 1; min-width: 0; }
 .pot-keeper b { display: block; font-size: 16px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pot-keeper small { display: block; font-size: 14px; color: var(--ink-2); white-space: nowrap; }
 .pot-keeper .need-it { color: #b3122f; font-weight: 700; }
+.pot-keeper + .pot-keeper { margin-top: 8px; }
+.pot-keeper .qr-spot { flex: none; width: 40px; height: 40px; margin: 0 -2px; display: grid; place-items: center; border-radius: 9px; background: #fff; color: var(--ink); overflow: hidden; box-shadow: inset 0 0 0 1.5px var(--line); }
+.qr-spot img { display: block; width: 40px; height: 40px; object-fit: cover; }
 .pot-keeper em { font-style: normal; font-weight: 800; font-size: 15px; color: var(--I); }
 .av { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 900; font-size: 16px; }
 .suma { margin-top: 14px; padding: 11px 13px; border-radius: 14px; background: #e3f4ec; color: #075c3d; font-size: 15px; font-weight: 700; line-height: 1.35; }
@@ -413,6 +425,14 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .nq { margin: 14px 0; padding: 15px 12px; border-radius: 16px; background: var(--ink); color: #fff; text-align: center; }
 .nq small { display: block; font-size: 15px; color: #d7d0ff; overflow-wrap: anywhere; }
 .nq b { display: block; margin-top: 3px; font-size: 31px; font-weight: 900; line-height: 1.15; font-variant-numeric: tabular-nums; user-select: all; -webkit-user-select: all; }
+.nq .sm { font-size: 21px; line-height: 1.2; overflow-wrap: anywhere; }
+.nq .xs { font-size: 17px; line-height: 1.25; overflow-wrap: anywhere; }
+.nq.con-qr { display: flex; align-items: center; gap: 14px; padding: 12px; text-align: left; }
+.con-qr > div { flex: 1; min-width: 0; }
+.con-qr b { font-size: 23px; } .con-qr .sm { font-size: 18px; } .con-qr .xs { font-size: 15px; }
+.qr-mini { flex: none; width: 112px; padding: 5px 5px 0; border-radius: 12px; background: #fff; color: var(--I); font-size: 14px; font-weight: 800; text-align: center; }
+.qr-mini img { display: block; width: 102px; height: 102px; object-fit: contain; }
+.qr-mini span { display: block; padding: 3px 0 6px; line-height: 1.2; }
 .nq em { display: block; margin-top: 5px; font-style: normal; font-size: 16px; font-weight: 800; color: var(--sun); }
 .espera { margin-top: 12px; padding: 12px 13px 4px; border-radius: 14px; background: #fff3d1; color: #5f3d00; font-size: 16px; font-weight: 600; line-height: 1.35; text-align: center; }
 .espera b { font-weight: 900; }
@@ -461,7 +481,18 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .win-money-note { margin-top: 3px; font-size: 16px; font-weight: 700; }
 #winOverlay.mine .win-money { font-size: 42px; }
 
-/* Hoja para escribir un monto, un número o elegir a alguien */
+/* El QR de Bre-B en grande */
+#qrModal { z-index: 105; }
+#askModal { z-index: 120; }
+#qrModal .overlay-card { overflow: hidden auto; overscroll-behavior: contain; text-align: center; }
+#qrModal .panel-head { text-align: left; }
+.qr-big { display: block; width: min(300px, 74vw, 44vh); max-height: 46vh; margin: 12px auto 0; object-fit: contain; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1.5px var(--line); -webkit-touch-callout: default; user-select: auto; -webkit-user-select: auto; }
+.qr-llave { margin-top: 12px; font-size: 21px; font-weight: 900; line-height: 1.2; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.qr-card .note { margin-top: 8px; }
+.qr-card .btn { margin-top: 12px; } .qr-card .btn ~ .btn { margin-top: 10px; }
+.qr-card .btn-link:not(.hidden) { display: flex; margin: 8px auto 0; }
+
+/* Hoja para escribir un monto, una llave o elegir a alguien */
 #formModal { z-index: 110; padding-bottom: var(--kb); }
 .sheet .money-form { max-height: min(88dvh, calc(var(--vvh, 100dvh) - 16px)); overflow: hidden auto; overscroll-behavior: contain; }
 #plataModal .overlay-card { overflow: hidden auto; overscroll-behavior: contain; }
@@ -571,8 +602,11 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 /* Si sale este, gana */
 .cell.need { background: #ffe9ef; color: #b30f43; box-shadow: inset 0 0 0 3px var(--cta); animation: need 1s ease-in-out infinite; }
 @keyframes need { 50% { background: #ffc4d3; } }
+/* Fuera de la figura que se juega: se puede marcar, pero no cuenta */
+.cell.aside { background: #e9e6f1; color: #665f7d; font-weight: 700; }
 /* Ya salió y falta marcarlo */
 .cell.called { background: #ffe396; box-shadow: inset 0 0 0 2.5px #e79a00; font-weight: 900; }
+.cell.called.aside { background: #f3e8cb; color: var(--ink-2); box-shadow: inset 0 0 0 2px #dcb866; }
 /* Marca de tinta, como la del marcador de bingo: el número se sigue leyendo */
 .cell::before {
   content: ""; position: absolute; z-index: -1; left: 50%; top: 50%;
@@ -584,6 +618,7 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .cell:nth-child(3n)::before { border-radius: 53% 47% 48% 52% / 48% 52% 47% 53%; }
 .cell:nth-child(4n)::before { border-radius: 50% 48% 54% 46% / 46% 54% 50% 50%; }
 .cell.marked { background: var(--paper); box-shadow: none; font-weight: 900; }
+.cell.marked.aside { background: #e9e6f1; color: var(--ink); box-shadow: none; }
 .cell.marked::before { transform: translate(-50%, -50%); opacity: 1; }
 .cell.mark-pop::before { animation: stamp .22s ease-out; }
 @keyframes stamp { from { transform: translate(-50%, -50%) scale(1.5); opacity: 0; } }
@@ -914,9 +949,10 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
   .pot-seg button { font-size: 14px; }
   .cuentas .e { width: 88px; font-size: 13px; }
   .cuentas .av { display: none; }
-  .nq b { font-size: 26px; }
+  .nq b { font-size: 26px; } .con-qr b { font-size: 20px; } .con-qr .sm { font-size: 16px; } .con-qr .xs { font-size: 14px; }
+  .nq.con-qr { gap: 11px; padding: 10px; }
   .pot-strip button { padding-left: 9px; } .pot-strip small { font-size: 13px; } .pot-strip b { font-size: 16px; }
-  .mode-opt { font-size: 12px; }
+  .mode-opt, #modeAll .wide { font-size: 12px; }
   .round-stats { display: none; }
   .view-toggle { flex-basis: 54px; font-size: 11px; }
   .invite #qrWrap { flex-basis: 108px; }

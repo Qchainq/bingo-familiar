@@ -1,5 +1,5 @@
 import {
-  ALL_CELLS, AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS_CLIENT, SPIN_MS,
+  ALL_CELLS, AVATAR_COLORS, FAVORITES, GOAL_LABEL, GOAL_SETS, GOAL_WIN, GROUPS, LETTERS, MODES, MODE_GOALS, SPIN_MS,
   baseUrl, esc, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg, pesos,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
@@ -56,23 +56,6 @@ function ballHtml(num) {
   const l = letterFor(num);
   return `<span class="ball ball-${l}" title="${l} ${num}"><b>${num}</b></span>`;
 }
-
-// Conjuntos de casillas que cumplen cada objetivo (igual que en el servidor).
-const LINES = [
-  ...[0, 1, 2, 3, 4].map((r) => [0, 1, 2, 3, 4].map((c) => r * 5 + c)),
-  ...[0, 1, 2, 3, 4].map((c) => [0, 1, 2, 3, 4].map((r) => r * 5 + c)),
-  [0, 6, 12, 18, 24],
-  [4, 8, 12, 16, 20],
-];
-const cellsOf = (id) => MODES.find((m) => m.id === id).on;
-const GOAL_SETS = {
-  linea: LINES,
-  'doble-linea': LINES.flatMap((a, i) => LINES.slice(i + 1).map((b) => [...new Set([...a, ...b])])),
-  'carton-lleno': [ALL_CELLS],
-  esquinas: [cellsOf('esquinas')],
-  marco: [cellsOf('marco')],
-  x: [cellsOf('x')],
-};
 
 // ---------------------------------------------------------------------------
 // Sesión local: permite volver a la sala tras bloqueo del teléfono o recarga
@@ -486,10 +469,13 @@ function renderLobby() {
 
   // Modo de juego: el cantor lo elige, los demás lo ven
   const mode = modeOf(r);
+  const quick = FAVORITES.includes(mode) ? FAVORITES : [...FAVORITES.slice(0, -1), mode]; // la escogida siempre está a la vista
   $('modeSelect').innerHTML = state.isHost
-    ? MODES.map((m) => `<button type="button" class="mode-opt${m.wide ? ' wide' : ''}${m === mode ? ' active' : ''}" data-mode="${m.id}" aria-pressed="${m === mode}">${patternSvg(m)}<span>${m.name}</span></button>`).join('')
+    ? quick.map((m) => modeButton(m, mode)).join('')
     : `<div class="mode-current">${patternSvg(mode)}<span>${mode.name}</span></div>`;
   setText('modeInfo', mode.desc);
+  $('btnAllModes').classList.toggle('hidden', !state.isHost);
+  if (!state.isHost) $('modeModal').classList.add('hidden');
 
   // Sonido de este dispositivo y, para el cantor, qué voz canta en la sala.
   renderSound();
@@ -600,7 +586,7 @@ function renderGame() {
   const r = state.room;
   const view = $('view-game');
   const mode = modeOf(r);
-  const goals = MODE_GOALS_CLIENT[mode.id];
+  const goals = MODE_GOALS[mode.id];
   const finished = !!(r.winners && r.winners[goals[goals.length - 1]]);
   const called = (r.calledNumbers || []).slice(0, state.revealedSeq); // solo las ya reveladas
   const isSpectator = !!state.spectator;
@@ -672,7 +658,7 @@ function renderGame() {
 
 // Premio que se está jugando ahora (en "Línea + Cartón lleno", primero la línea).
 function currentGoal(r) {
-  return MODE_GOALS_CLIENT[modeOf(r).id].find((g) => !(r.winners && r.winners[g])) || null;
+  return MODE_GOALS[modeOf(r).id].find((g) => !(r.winners && r.winners[g])) || null;
 }
 
 // Cuánto me falta para el premio en juego, en mi mejor cartón. `cells` son las casillas
@@ -819,12 +805,15 @@ function renderCards(near = closeness(state.room)) {
   }
   buildCards(area);
   const hl = state.winHighlight;
+  const goal = currentGoal(state.room);
+  const counts = new Set(goal ? [].concat(...GOAL_SETS[goal]) : ALL_CELLS); // las que no son de la figura van apagadas
   area.querySelectorAll('.cell').forEach((el) => {
     const ci = Number(el.dataset.card);
     const idx = Number(el.dataset.cell);
     const cell = state.cards[ci].cells[idx];
     const isMarked = !!(state.marked[ci] && state.marked[ci].has(idx));
     const classes = ['cell'];
+    if (!counts.has(idx)) classes.push('aside');
     if (cell.free) classes.push('free');
     else if (state.cardsCalled.has(cell.num)) classes.push('called');
     else if (near && near.cells.has(`${ci}:${idx}`)) classes.push('need');
@@ -1374,13 +1363,33 @@ function startGame() {
   });
 }
 
-$('modeSelect').addEventListener('click', (e) => {
+// Todas las figuras, por grupos. Las letras van sin nombre: el dibujo ya es la letra.
+function modeButton(m, chosen, bare) {
+  return `<button type="button" class="mode-opt${m.wide ? ' wide' : ''}${m === chosen ? ' active' : ''}" data-mode="${m.id}" aria-pressed="${m === chosen}"${bare ? ` aria-label="${m.name}"` : ''}>${patternSvg(m)}<span>${bare ? m.letter : m.name}</span></button>`;
+}
+function openModes() {
+  const chosen = modeOf(state.room);
+  $('modeAll').innerHTML = GROUPS.map((g) => {
+    const letters = !!g.modes[0].letter;
+    return `<h3>${g.name}</h3><div class="mode-select${letters ? ' letters' : ''}">${g.modes.map((m) => modeButton(m, chosen, letters)).join('')}</div>`;
+  }).join('');
+  $('modeModal').classList.remove('hidden');
+  const at = $('modeAll').querySelector('.active');
+  if (at && at.scrollIntoView) at.scrollIntoView({ block: 'center' });
+}
+$('btnAllModes').addEventListener('click', openModes);
+$('btnModesClose').addEventListener('click', () => $('modeModal').classList.add('hidden'));
+
+$('modeSelect').addEventListener('click', pickMode);
+$('modeAll').addEventListener('click', pickMode);
+function pickMode(e) {
   const btn = e.target.closest('.mode-opt');
   if (!btn) return;
+  $('modeModal').classList.add('hidden');
   socket.emit('setGameMode', { mode: btn.dataset.mode }, (resp) => {
     if (!resp.ok) toast(resp.error);
   });
-});
+}
 
 $('voiceSelect').addEventListener('click', (e) => {
   const btn = e.target.closest('.voice-opt');
@@ -1578,7 +1587,7 @@ $('btnHistoryClose').addEventListener('click', () => $('historyModal').classList
 $('btnWinClose').addEventListener('click', () => $('winOverlay').classList.add('hidden'));
 
 // Cerrar overlays tocando fuera de la tarjeta
-['winOverlay', 'historyModal', 'confirmModal', 'soundModal', 'inviteModal', 'tvModal', 'askModal', 'plataModal'].forEach((id) => {
+['winOverlay', 'historyModal', 'confirmModal', 'soundModal', 'inviteModal', 'tvModal', 'askModal', 'plataModal', 'qrModal', 'modeModal'].forEach((id) => {
   $(id).addEventListener('click', (e) => {
     if (e.target === $(id)) $(id).classList.add('hidden');
   });
@@ -1850,6 +1859,8 @@ document.addEventListener('keydown', (e) => {
     $('tvModal').classList.add('hidden');
     $('askModal').classList.add('hidden');
     $('plataModal').classList.add('hidden');
+    $('modeModal').classList.add('hidden');
+    $('btnQrClose').click();
     $('btnFormClose').click();
     if (chatOpen) setChatOpen(false);
     return;

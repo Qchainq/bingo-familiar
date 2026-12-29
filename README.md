@@ -1,6 +1,6 @@
 # 🎱 Bingo Familiar
 
-Bingo multijugador para jugar en familia: **cada quien desde su celular, tablet o computador**, con narración por voz, 7 modos de juego, chat y estadísticas. Y, si están juntos, **el tablero en grande en la TV**.
+Bingo multijugador para jugar en familia: **cada quien desde su celular, tablet o computador**, con narración por voz, 50 formas de ganar, chat y estadísticas. Y, si están juntos, **el tablero en grande en la TV**.
 
 La interfaz está pensada primero para jugar **desde el móvil (Android e iPhone)**: la balota actual siempre a la vista, los cartones en grande, cuánto te falta para ganar y los botones al alcance del pulgar. También funciona en tablet y computador.
 
@@ -112,12 +112,16 @@ El código y el QR están en el botón de compartir, arriba, durante toda la par
 
 De entrada se juega **sin apostar**, como siempre. En la sala, el cantor puede marcar **Apostando** y se abren las opciones: cuánto vale cada cartón, con cuánto entra cada quien, cómo se reparte el pozo entre la línea y el cartón lleno, y **quién guarda la plata**.
 
-**La app no mueve plata: lleva las cuentas.** Nequi no deja que una página cobre y pague sola entre personas, así que una persona de la familia guarda la plata:
+**La app no mueve plata: lleva las cuentas.** Ni los bancos ni Nequi dejan que una página cobre y pague sola entre personas, así que una persona de la familia guarda la plata:
 
-1. **Cada quien le pasa su plata por Nequi** a quien la guarda (la app muestra el número, con un botón para copiarlo) y toca **Ya los pasé**. También se puede dar en efectivo.
-2. **Quien la guarda confirma** con **Me llegó** cuando la ve en su Nequi. Desde ahí esa persona tiene **saldo**.
+1. **Cada quien le pasa su plata por Bre-B** a quien la guarda, desde el banco que tenga: la app muestra su **llave** (con un botón para copiarla) y, si lo subió, su **QR**. Después toca **Ya los pasé**. También se puede dar en efectivo.
+2. **Quien la guarda confirma** con **Me llegó** cuando la ve en su banco. Desde ahí esa persona tiene **saldo**.
 3. **Cada ronda se paga sola:** al comenzar, a cada quien se le descuenta lo de sus cartones, y a quien gana se le suma el premio. Con una sola transferencia se juegan varias rondas.
-4. **Al final, *Cerrar las cuentas*** dice cuánto pasarle a cada quien, con su Nequi para copiar. *Mandar el resumen al grupo* lo comparte, sin números de teléfono.
+4. **Al final, *Cerrar las cuentas*** dice cuánto pasarle a cada quien, con su llave para copiar. *Mandar el resumen al grupo* lo comparte, sin las llaves de nadie.
+
+La **llave** puede ser el celular, el documento, el correo, la que da el banco (empieza por `@`) o el código de un comercio.
+
+El **QR** es opcional. Lo sube el cantor, o quien guarda la plata, desde *Subir tu QR de Bre-B*: basta una captura de pantalla de la app del banco, y la página recorta sola el código (así no se ve el saldo ni nada más de la captura). Lo ven todos en su celular —para escanearlo o guardarlo en sus fotos— y sale grande en la TV mientras se espera. Si cambia quien guarda la plata, el QR se quita.
 
 Las tres reglas:
 
@@ -127,7 +131,7 @@ Las tres reglas:
 
 Además:
 
-- Todos ven la plata de todos. El **Nequi de cada quien solo lo ve quien guarda la plata**; el de esa persona lo ven todos, para poder pasarle.
+- Todos ven la plata de todos. La **llave de cada quien solo la ve quien guarda la plata**; la de esa persona, y su QR, los ven todos los de la sala, para poder pasarle.
 - *No juego la próxima ronda* sirve para descansar una sin perder el saldo.
 - La TV muestra cuánto vale cada premio, cuánto se lleva quien gana y los saldos.
 - **Las cuentas se guardan en los celulares**: cada uno tiene una copia cerrada con la clave del servidor, que nadie puede cambiar. Si el servidor se reinicia, el primero que vuelve recupera la sala con el saldo de todos, y la ronda que iba se devuelve. La copia sirve por 3 días.
@@ -146,17 +150,24 @@ Si varias personas completan la jugada **con la misma balota, comparten el premi
 | 👀 **Espectador** | Entra cuando la ronda ya se ganó o se está acabando. Ve la partida en vivo (balota actual, tablero con los 75 números, chat, ganador) pero no marca ni reclama. En la siguiente ronda recibe la misma cantidad de cartones que los demás (o los elige, en modo Libre) y pasa a jugar. |
 | 📺 **TV** | Muestra la sala en grande y canta. No juega ni dirige. |
 
-### Modos
+### Formas de ganar
 
-| Modo | En qué consiste |
+Hay **50**. En la sala salen las más pedidas; *Ver todas las figuras* abre el resto, cada una con su dibujo. Mientras se juega, en el cartón van apagadas las casillas que no cuentan.
+
+| Forma | En qué consiste |
 |---|---|
 | ➖ **Línea** | Gana quien complete una línea (fila, columna o diagonal). |
 | ✌️ **Doble línea** | Gana quien complete dos líneas. |
 | 🎯 **Cartón lleno** | Gana quien llene todo el cartón. |
 | 🏆 **Línea + Cartón lleno** | Dos premios: primero la línea y luego el cartón lleno. |
 | ⬜ **Cuatro esquinas** | Gana quien marque las 4 esquinas del cartón. |
-| 🖼️ **Marco** | Gana quien complete el borde del cartón. |
-| ❌ **La X** | Gana quien complete las dos diagonales. |
+| 🔲 **Cuadro pequeño** | Los 8 números que rodean el centro. |
+| 🖼️ **Cuadro grande** | Todo el borde del cartón (antes se llamaba *Marco*). |
+| ◽ **Cuadrito** | 4 números juntos en cualquiera de las esquinas. |
+| ❤️ **Dibujos** | Cruz, rombo, corazón, flecha, pirámide, escalera, árbol, casa, copa, cometa, avión, reloj de arena, barco, martillo, mariposa y ajedrez. |
+| 🔤 **Letras** | Todo el abecedario: la L, la T, la X… |
+
+Las figuras se ganan **tal como están dibujadas** (la L no vale al revés). Para agregar otra basta con dibujarla en `public/comun/figuras.js`: es el mismo archivo para el servidor, los celulares y la TV.
 
 ### El cartón
 
@@ -269,8 +280,9 @@ public/index.html         Interfaz (HTML; el CSS se incrusta al servirla)
 public/style.css          Estilos (+ style.min.css)
 public/app.js             Lógica del cliente (+ app.min.js)
 public/pozo.js            Las pantallas de jugar apostando (va dentro de app.min.js)
+public/pozo-qr.js         Subir, ver y guardar el QR de Bre-B
 public/tv.html, tv.css, tv.js  La TV: página aparte y liviana (+ tv.min.css, tv.min.js)
-public/comun/             Lo que comparten el celular y la TV: juego.js (modos y reglas), voz.js, pantalla.js, dibujos.js
+public/comun/             Lo que comparten el celular y la TV: figuras.js (las formas de ganar; también lo usa el servidor), juego.js, foto-qr.js (busca el QR en la captura), voz.js, pantalla.js, dibujos.js
 public/fonts/              La letra de la app (Figtree, licencia libre OFL)
 public/audio/<voz>/       488 grabaciones por voz, 8 voces
 public/audio/despierta.mp4  Video sin sonido que mantiene la pantalla encendida sin HTTPS
@@ -286,6 +298,8 @@ test/entrar-tarde.test.js  Pruebas de entrar con la partida empezada
 test/tv.test.js           Pruebas de la TV: servidor, pantalla y celular conectado
 test/pozo.test.js         Pruebas de las cuentas: que la plata siempre cuadre, y recuperar la sala
 test/pozo-pantallas.test.js  Pruebas de jugar apostando en los celulares y la TV
+test/figuras.test.js      Pruebas de las formas de ganar
+test/foto-qr.test.js      Pruebas de encontrar el QR dentro de una captura
 test/helpers.js           Utilidades de las pruebas
 render.yaml               Blueprint de Render
 package.json              Versión, dependencias y scripts (start, build, test)
@@ -303,5 +317,5 @@ package.json              Versión, dependencias y scripts (start, build, test)
 ### API de eventos (Socket.IO, resumen)
 
 `createRoom`, `joinRoom`, `checkSession`, `rejoinRoom`, `leaveRoom`, `setCards`, `setCardsPerPlayer`, `setGameMode`, `setVoice`, `startGame`, `drawBall`, `toggleAutoDraw`, `setAutoSpeed`, `markCell`, `claimBingo`, `resetGame`, `kickPlayer`, `chatSend`, `react`, `openScreen`, `screenVoice`, `attachScreen`, `detachScreens`
-Apostando: `setPot`, `setKeeper`, `potSent`, `potUnsent`, `potPhone`, `potConfirm`, `potCash`, `potRest`, `potClose`, `potPaid`, `potEnd`
-→ Emite: `roomUpdate`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`, `screenRoom`, `money`, `potCopy`, `potPhones`.
+Apostando: `setPot`, `setKeeper`, `potSent`, `potUnsent`, `potLlave`, `potQr`, `potQrBack`, `getPotQr`, `potConfirm`, `potCash`, `potRest`, `potClose`, `potPaid`, `potEnd`
+→ Emite: `roomUpdate`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`, `screenRoom`, `money`, `potCopy`, `potLlaves`.

@@ -36,7 +36,7 @@ function listen(c) {
   c.copies = [];
   c.socket.on('money', (d) => c.money.push(d));
   c.socket.on('potCopy', (d) => c.copies.push(d));
-  c.socket.on('potPhones', (d) => { c.phones = d; });
+  c.socket.on('potLlaves', (d) => { c.llaves = d; });
   return c;
 }
 
@@ -51,9 +51,9 @@ async function betting(names = ['Ana', 'Freddy', 'Luis'], { cards = 1, mode = 'l
     all.push(c);
   }
   await ok(ana, 'setGameMode', { mode });
-  await ok(ana, 'setPot', { on: true, price: 1000, buyIn: 10000, first: 30, phone: '3000000000', ...pot });
+  await ok(ana, 'setPot', { on: true, price: 1000, buyIn: 10000, first: 30, llave: '3000000000', ...pot });
   for (const [i, c] of all.slice(1).entries()) {
-    await ok(c, 'potSent', { phone: `300000000${i + 1}` });
+    await ok(c, 'potSent', { llave: `300000000${i + 1}` });
     await ok(ana, 'potConfirm', { pid: c.pid, amount: 10000 });
   }
   return { ana, all, room: rooms.get(ana.roomId) };
@@ -139,21 +139,59 @@ test('en efectivo: quien guarda la plata anota lo que le dan y lo que devuelve',
   squares(room);
 });
 
-test('los Nequi de cada quien solo los ve quien guarda la plata', async () => {
+test('las llaves de cada quien solo las ve quien guarda la plata', async () => {
   const { ana, all: [, freddy, luis] } = await betting(['Ana', 'Freddy', 'Luis']);
-  await until('Ana los tiene', () => Object.keys(ana.phones || {}).length === 3);
-  assert.equal(ana.phones[freddy.pid], '3000000001');
-  assert.equal(freddy.phones, undefined);
+  await until('Ana los tiene', () => Object.keys(ana.llaves || {}).length === 3);
+  assert.equal(ana.llaves[freddy.pid], '3000000001');
+  assert.equal(freddy.llaves, undefined);
   assert.equal(JSON.stringify([freddy.room, luis.room, ana.room]).includes('3000000001'), false, 'no viaja con el estado de la sala');
-  assert.equal(freddy.room.pot.phone, '3000000000', 'el de Ana sí: ahí se pasa la plata');
-  await no(luis, 'potSent', { amount: 1000, phone: '12345' }, /no parece un celular/);
+  assert.equal(freddy.room.pot.llave, '3000000000', 'el de Ana sí: ahí se pasa la plata');
+  await no(luis, 'potSent', { amount: 1000, llave: '12345' }, /no está bien escrita/);
   // Si ahora la guarda Luis, los números pasan a ser cosa de él.
   await ok(ana, 'setKeeper', { pid: luis.pid });
-  await until('Luis los recibe', () => luis.phones?.[freddy.pid]);
+  await until('Luis los recibe', () => luis.llaves?.[freddy.pid]);
   await no(ana, 'potCash', { pid: freddy.pid, amount: 1000 }, /quien guarda la plata/);
   await no(freddy, 'setKeeper', { pid: freddy.pid }, /Solo el cantor/);
-  await ok(luis, 'setKeeper', { pid: luis.pid, phone: '+57 300 000 0009' });
-  await until('todos ven a quién pasarle', () => freddy.room.pot.phone === '3000000009' && freddy.room.pot.keeper === luis.pid);
+  await ok(luis, 'setKeeper', { pid: luis.pid, llave: '+57 300 000 0009' });
+  await until('todos ven a quién pasarle', () => freddy.room.pot.llave === '3000000009' && freddy.room.pot.keeper === luis.pid);
+});
+
+test('sirve cualquier llave de Bre-B, y lo que no lo es no pasa', () => {
+  const good = { '300 111 2233': '3001112233', '+57 (300) 111-2233': '3001112233', '1.020.304.050': '1020304050', ' Ana.Perez@Correo.COM ': 'ana.perez@correo.com', '@ana1234': '@ana1234', '@ BBVA 300': '@BBVA300', '0012345678': '0012345678' };
+  for (const [typed, llave] of Object.entries(good)) assert.equal(pozo.cleanLlave(typed), llave, typed);
+  for (const typed of ['', null, {}, '12345', '300111223', '30011122334', '@a', 'ana@casa', 'Ana', '<b>x</b>@a.co', '@<img>', `@${'a'.repeat(100)}`]) assert.equal(pozo.cleanLlave(typed), '', String(typed));
+});
+
+test('el QR: solo imágenes, solo lo sube quien dirige o guarda la plata, y no viaja en las copias', async () => {
+  const png = (n = 0) => `data:image/png;base64,${Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(3000, n)]).toString('base64')}`;
+  const { ana, all: [, freddy, luis], room } = await betting();
+  for (const image of ['hola', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:text/html;base64,PGI+', `data:image/png;base64,${Buffer.from('<script>alert(1)</script>').toString('base64')}`, `${png()}" onerror="x`, `data:image/png;base64,${'iVBORw0KGgo'.padEnd(400000, 'A')}`]) {
+    await no(ana, 'potQr', { image }, /no sirve/);
+  }
+  assert.equal((await ana.send('getPotQr')).ok, false, 'todavía no hay');
+  await no(freddy, 'potQr', { image: png() }, /lo sube el cantor/);
+  const before = lastCopy(freddy).length;
+  await ok(ana, 'potQr', { image: png() });
+  await until('todos se enteran', () => freddy.room.pot.qr?.ready);
+  assert.equal(JSON.stringify(freddy.room).includes('data:image'), false, 'la imagen no va en cada aviso');
+  assert.equal((await freddy.send('getPotQr')).image, png());
+  assert.ok(lastCopy(freddy).length < before + 200, 'ni en la copia');
+  const outsider = await createRoom('Otro');
+  assert.equal((await outsider.send('getPotQr')).ok, false, 'ni sale de la sala');
+
+  // Tras un reinicio: vale la misma imagen, no otra.
+  const copy = lastCopy(freddy);
+  crash(room);
+  const back = await comesBack(freddy, copy);
+  await until('sabe que había uno', () => back.room?.pot.qr && !back.room.pot.qr.ready);
+  await no(back, 'potQrBack', { image: png(1) }, /no es el QR/);
+  await ok(back, 'potQrBack', { image: png() });
+  assert.equal((await back.send('getPotQr')).image, png());
+
+  // Si cambia quien guarda la plata, el QR se va con esa persona.
+  const ana2 = await comesBack(ana);
+  await ok(ana2, 'setKeeper', { pid: luis.pid, llave: '@luis99' });
+  await until('sin QR', () => back.room.pot.qr === null && back.room.pot.llave === '@luis99');
 });
 
 test('cada ronda cobra los cartones, reparte el pozo y paga sola', async () => {
@@ -304,7 +342,7 @@ test('quien salió y vuelve con su nombre recupera su cuenta; otro con el mismo 
 test('si quien guarda la plata solo dirige y se sale, al volver sigue guardándola', async () => {
   const ana = await createRoom('Ana', { cards: 1, play: false });
   const luis = await joinRoom(ana.roomId, 'Luis');
-  await ok(ana, 'setPot', { on: true, phone: '3000000000' });
+  await ok(ana, 'setPot', { on: true, llave: '3000000000' });
   assert.equal(balance(ana), 0, 'no juega: no pone');
   await ana.send('leaveRoom');
   const back = await joinRoom(ana.roomId, 'Ana');
@@ -388,8 +426,8 @@ test('si el servidor se reinicia, el primero que vuelve recupera la sala con los
   squares(now);
   const ana2 = await comesBack(ana);
   assert.deepEqual([ana2.ok, ana2.isHost], [true, true], 'y Ana sigue dirigiendo');
-  assert.equal(ana2.room.pot.phone, '3000000000');
-  await until('y guardando la plata', () => ana2.phones?.[freddy.pid] === '3000000001');
+  assert.equal(ana2.room.pot.llave, '3000000000');
+  await until('y guardando la plata', () => ana2.llaves?.[freddy.pid] === '3000000001');
   const freddy2 = await comesBack(freddy);
   await play(ana2);
   assert.equal(balance(freddy2), 11000);

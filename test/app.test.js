@@ -192,7 +192,8 @@ test('quien llega con el cantor caído ve los controles de cantor', async () => 
   await h.until('Rosa queda desconectada', () => ![...h.rooms.get(host.roomId).players.values()][0].online);
   const page = track(await h.joinWithPage(host.roomId, 'Mateo'));
   await h.until('puede comenzar', () => page.visible('#btnStart'));
-  assert.equal(page.$$('#modeSelect .mode-opt').length, 7);
+  assert.equal(page.$$('#modeSelect .mode-opt').length, 11);
+  assert.equal(page.visible('#btnAllModes'), true);
   assert.doesNotMatch(page.text('#lobbyReady'), /Esperando a que el cantor/);
 });
 

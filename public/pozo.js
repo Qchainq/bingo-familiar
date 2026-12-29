@@ -1,27 +1,39 @@
 // Jugar apostando, visto desde un celular. La app no mueve plata: una persona de la familia la
 // guarda, y aquí se ve cuánto ha puesto cada quien, cuánto se juega y cuánto le toca.
 // Las cuentas las lleva el servidor (pozo.js, en la carpeta principal); aquí solo se muestran.
-import { GOAL_LABEL, MODE_GOALS_CLIENT, esc, modeOf, pesos } from './comun/juego.js';
+import { GOAL_LABEL, MODE_GOALS, esc, modeOf, pesos } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
+import { forgetQr, hasQr, openQr, pickQr, qrThumb, sendSavedQr, setupQr, syncQr } from './pozo-qr.js';
 
 const $ = (id) => document.getElementById(id);
 let app; // lo que presta app.js: socket, state, toast, ask…
-let phones = {}; // el Nequi de cada quien: solo le llega a quien guarda la plata
-const copied = new Set(); // al cerrar, a quién ya se le copió el número
+let llaves = {}; // la llave de Bre-B de cada quien: solo le llega a quien guarda la plata
+const copied = new Set(); // al cerrar, a quién ya se le copió la llave
 
 // ---------------------------------------------------------------------------
 // Lo que recuerda este celular
 // ---------------------------------------------------------------------------
 const read = (key, empty) => { try { return JSON.parse(localStorage.getItem(key)) || empty; } catch (e) { return empty; } };
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* nada */ } };
-const NEQUI = 'bingoNequi';
+const LLAVE = 'bingoLlave';
 const CONFIG = 'bingoApuesta'; // con cuánto se jugó la última vez
 const COPIES = 'bingoPozo'; // { sala: { copy, at, name, balance } }
 const COPY_MS = 3 * 86400000;
 
-const myPhone = () => { const p = read(NEQUI, ''); return /^3\d{9}$/.test(p) ? p : ''; };
-const cleanPhone = (v) => { const d = String(v || '').replace(/\D/g, '').replace(/^57(?=3\d{9}$)/, ''); return /^3\d{9}$/.test(d) ? d : ''; };
-const showPhone = (p) => `${p.slice(0, 3)} ${p.slice(3, 6)} ${p.slice(6)}`;
+// Llave de Bre-B: el celular, el documento, el correo, la que da el banco (empieza por @) o el código
+// de un comercio. '' si no se parece a ninguna. (La misma regla está en el servidor.)
+function cleanLlave(value) {
+  const text = String(value || '').trim();
+  if (text.length > 90) return '';
+  if (text[0] === '@') return /^@[a-z0-9ñ._-]{3,}$/i.test(text.replace(/\s/g, '')) ? text.replace(/\s/g, '') : '';
+  if (text.includes('@')) return /^[^\s@<>"'`&]+@[^\s@<>"'`&]+\.[a-z]{2,}$/i.test(text) ? text.toLowerCase() : '';
+  const digits = text.replace(/[\s.()+-]/g, '').replace(/^57(?=3\d{9}$)/, '');
+  if (/^3(\d{8}|\d{10,})$/.test(digits)) return ''; // un celular al que le falta o le sobra un número
+  return /^\d{6,12}$/.test(digits) ? digits : '';
+}
+const BAD_LLAVE = 'Esa llave no está bien escrita. Puede ser el celular, el documento, el correo o la que empieza por @.';
+const myLlave = () => cleanLlave(read(LLAVE, ''));
+const showLlave = (l) => (/^3\d{9}$/.test(l) ? `${l.slice(0, 3)} ${l.slice(3, 6)} ${l.slice(6)}` : l);
 
 // La copia cerrada de las cuentas: si el servidor se reinicia, con ella vuelve la sala.
 export function copyFor(roomId) { return (read(COPIES, {})[roomId] || {}).copy; }
@@ -67,7 +79,7 @@ const person = (pid) => pot().people.find((p) => p.pid === pid);
 const keeper = () => person(pot().keeper);
 const isKeeper = () => !!me() && me().pid === pot().keeper;
 const playerOf = (pid) => room().players.find((p) => p.pid === pid);
-const goals = () => MODE_GOALS_CLIENT[modeOf(room()).id];
+const goals = () => MODE_GOALS[modeOf(room()).id];
 const list = (names) => names.join(', ').replace(/, ([^,]*)$/, ' y $1');
 const add = (xs, f) => xs.reduce((n, x) => n + f(x), 0);
 
@@ -131,19 +143,29 @@ function renderConfig() {
     paint($('potBar'), `<div style="flex-grow:${p.first}"><small>${GOAL_LABEL[goals()[0]]}</small>${pesos(line)}</div><div style="flex-grow:${100 - p.first}"><small>${GOAL_LABEL[goals()[1]]}</small>${pesos(total - line)}</div>`);
   }
   const k = keeper();
-  paint($('potKeeper'), k ? `${avatar(k.pid, k.name)}<span><b>${esc(k.name)}${k.pid === me().pid ? ' (tú)' : ''}</b><small${p.phone ? '' : ' class="need-it"'}>${p.phone ? `Nequi ${showPhone(p.phone)}` : 'Falta su número de Nequi'}</small></span><em>Cambiar</em>` : '');
+  paint($('potKeeper'), k ? `${avatar(k.pid, k.name)}<span><b>${esc(k.name)}${k.pid === me().pid ? ' (tú)' : ''}</b><small${p.llave || p.qr ? '' : ' class="need-it"'}>${p.llave ? `Llave ${esc(showLlave(p.llave))}` : p.qr ? 'Le pasan con el QR' : 'Falta su llave de Bre-B'}</small></span><em>Cambiar</em>` : '');
+  paint($('potQr'), k ? qrRow() : '');
   const each = room().cardsPerPlayer;
   const who = roster.length === 1 ? 'Por ahora estás tú solo' : `${roster.length} jugadores`;
   setText('potSum', !each ? `Cada quien paga ${pesos(p.price)} por cada cartón que lleve. ${roster.length > 1 ? `Con los que hay ahora, el pozo es de ${pesos(total)}.` : ''}`
     : roster.length === 1 ? `Cada ronda pone ${pesos(p.price * each)} cada persona. El pozo crece con cada una que entre.`
       : `${who} con ${each} ${each === 1 ? 'cartón' : 'cartones'}: cada ronda pone ${pesos(p.price * each)} cada uno y el pozo es de ${pesos(total)}.${p.buyIn ? ` Con ${pesos(p.buyIn)} alcanza para ${rounds(Math.floor(p.buyIn / (p.price * each)))}.` : ''}`);
 }
+// Subir el QR, o verlo si ya está.
+function qrRow() {
+  const k = keeper();
+  const mine = isKeeper();
+  if (!pot().qr) return `<span class="qr-spot">${app.icon('qr')}</span><span><b>${mine ? 'Subir tu QR de Bre-B' : `Subir el QR de ${esc(k.name)}`}</b><small>Opcional: una captura del banco</small></span><em>Subir</em>`;
+  return `<span class="qr-spot">${hasQr() ? qrThumb('') : app.icon('qr')}</span><span><b>QR de Bre-B</b><small>Ya lo ven todos</small></span><em>Ver</em>`;
+}
+const touchQr = () => (pot().qr ? openQr() : pickQr());
 const rounds = (n) => (n < 1 ? 'menos de una ronda' : n === 1 ? 'una ronda' : `${n} rondas`);
 
 function setPot(data) {
   send('setPot', data, () => {
     const p = { ...pot(), ...data };
     write(CONFIG, { price: p.price, buyIn: p.buyIn, first: p.first });
+    if (data.on) sendSavedQr();
   });
 }
 function setPrice(price) {
@@ -186,8 +208,9 @@ function keeperView() {
   const missing = p.on && p.buyIn && !p.rounds && people.some((x) => x.plays && !x.put);
   return {
     title: 'Plata de la sala',
-    html: `<p class="note">${!p.on ? 'Ahora se juega sin apostar. Los saldos siguen aquí.' : waiting ? 'Mira tu Nequi y confirma a quien ya te pasó.' : 'Toca un nombre para anotar plata en efectivo o devolverla.'}</p>
-      ${p.on && !p.phone ? button('keeper', 'Escribe tu Nequi para que te pasen', 'btn-primary') : ''}
+    html: `<p class="note">${!p.on ? 'Ahora se juega sin apostar. Los saldos siguen aquí.' : waiting ? 'Mira tu banco y confirma a quien ya te pasó.' : 'Toca un nombre para anotar plata en efectivo o devolverla.'}</p>
+      ${p.on && !p.llave && !p.qr ? button('keeper', 'Escribe tu llave para que te pasen', 'btn-primary') : ''}
+      ${p.on && !app.state.isHost ? `<button type="button" class="pot-keeper" data-do="qr-row">${qrRow()}</button>` : ''}
       <ul class="cuentas">${rows}</ul>
       <div class="tot"><span>${p.rounds ? 'En total guardas' : 'Confirmado'}</span><b>${pesos(p.held)}</b></div>
       ${missing ? `<p class="note">De ${pesos(all)} si entran todos. Quien no haya puesto, mira la ronda.</p>` : ''}
@@ -208,13 +231,17 @@ function playerView() {
   }
   const cost = costOf(mine.pid);
   const pending = mine.pending ? `<div class="espera"><p>Falta que ${kName} confirme tus <b>${pesos(mine.pending)}</b>.</p>${link('unsent', 'No los he pasado')}</div>` : '';
-  const pay = `<div class="nq"><small>${p.phone ? `Pásale a ${kName} por Nequi` : `Dale tu plata a ${kName}`}</small>${p.phone ? `<b>${showPhone(p.phone)}</b>` : ''}<em>${p.buyIn ? pesos(p.buyIn) : 'Lo que quieras poner'}</em></div>`;
+  const qr = hasQr();
+  const much = p.buyIn ? pesos(p.buyIn) : 'Lo que quieras poner';
+  const how = p.llave ? `Pásale a ${kName} por Bre-B` : qr ? `Pásale a ${kName} con este QR` : `Dale tu plata a ${kName}`;
+  const pay = `<div class="nq${qr ? ' con-qr' : ''}">${qr ? `<button type="button" class="qr-mini" data-do="qr">${qrThumb(`QR de Bre-B de ${k ? k.name : ''}`)}<span>Ampliar</span></button>` : ''}
+    <div><small>${how}</small>${p.llave ? `<b class="${sizeOf(showLlave(p.llave))}">${esc(showLlave(p.llave))}</b>` : ''}<em>${much}</em></div></div>`;
   if (!mine.balance && !mine.stake) {
     return {
       title: 'Aquí se juega apostando',
       html: `<p class="note">Cada cartón vale ${pesos(p.price)}. ${mine.pending ? '' : 'Pasa tu plata una sola vez y juega varias rondas.'}</p>${pending || `${pay}
-        ${p.phone ? button('copy-keeper', `${app.icon('copy')} Copiar el número`, 'btn-primary') : ''}
-        ${button('sent', p.phone ? 'Ya los pasé' : 'Ya se la di', p.phone ? 'btn-soft' : 'btn-primary')}
+        ${p.llave ? button('copy-keeper', `${app.icon('copy')} Copiar la llave`, 'btn-primary') : qr ? button('qr', `${app.icon('qr')} Ver el QR`, 'btn-primary') : ''}
+        ${button('sent', p.llave || qr ? 'Ya los pasé' : 'Ya se la di', p.llave || qr ? 'btn-soft' : 'btn-primary')}
         <p class="note centro">${p.buyIn ? `Cuando ${kName} confirme, entras con ${pesos(p.buyIn)} de saldo.` : `Cuando ${kName} confirme, ese es tu saldo.`}</p>`}${everyone}`,
     };
   }
@@ -225,10 +252,14 @@ function playerView() {
       <p class="note">${enough ? `Te alcanza para ${rounds(Math.floor(mine.balance / cost))} de ${pesos(cost)}.` : `No te alcanza para otra ronda: cuesta ${pesos(cost)}.`} La guarda ${kName}.</p>
       ${pending}
       ${mine.pending ? '' : button('more', 'Poner más plata', enough ? 'btn-soft' : 'btn-primary')}
+      ${qr && !mine.pending ? link('qr', `Ver el QR de ${kName}`) : ''}
       <label class="descansa"><input type="checkbox" data-do="rest"${mine.resting ? ' checked' : ''} /> No juego la próxima ronda</label>
       ${everyone}${canClose() && room().state === 'lobby' ? button('close', 'Cerrar las cuentas') : ''}`,
   };
 }
+
+// Una llave puede ser un correo largo: la letra se achica para que quepa.
+const sizeOf = (text) => (text.length > 26 ? 'xs' : text.length > 14 ? 'sm' : '');
 
 // Todos pueden ver la plata de todos: así nadie tiene dudas.
 let openAll = false;
@@ -251,15 +282,15 @@ function closingView() {
   const left = others.filter((x) => x.balance);
   const played = !p.rounds ? '' : p.rounds === 1 ? '1 ronda. ' : `${p.rounds} rondas. `;
   const rows = others.map((x) => {
-    const phone = boss ? phones[x.pid] : '';
+    const llave = boss ? llaves[x.pid] : '';
     const pid = `data-pid="${esc(x.pid)}"`;
     const state = !x.balance ? (x.sent && boss ? `<button type="button" class="e ok" data-do="unpaid" ${pid}>Enviado</button>` : `<span class="e ok">${x.sent ? 'Enviado' : 'Nada'}</span>`)
       : !boss ? '<span class="e">Por enviar</span>'
-        : phone && !copied.has(x.pid) ? `<button type="button" class="e cp" data-do="copy-phone" ${pid}>Copiar Nequi</button>`
+        : llave && !copied.has(x.pid) ? `<button type="button" class="e cp" data-do="copy-llave" ${pid}>Copiar llave</button>`
           : `<button type="button" class="e va" data-do="paid" ${pid}>Ya le pasé</button>`;
     return `<li><span class="who">${avatar(x.pid, x.name)}<b>${esc(x.name)}${mine && x.pid === mine.pid ? ' (tú)' : ''}</b></span><span class="m">${pesos(got(x))}</span>${state}</li>`;
   }).join('');
-  const note = boss ? (left.length ? `${played}Pásale a cada quien lo suyo por Nequi.` : `${played}Ya le pasaste a todos.`)
+  const note = boss ? (left.length ? `${played}Pásale a cada quien lo suyo por Bre-B.` : `${played}Ya le pasaste a todos.`)
     : !mine || !got(mine) ? `${played}${kName} le pasa a cada quien lo suyo.`
       : mine.balance ? `${played}${kName} te pasa ${pesos(mine.balance)}.` : `${played}${kName} ya te pasó ${pesos(mine.sent)}.`;
   const put = add(p.people, (x) => x.put);
@@ -269,7 +300,7 @@ function closingView() {
     html: `<p class="note">${note}</p><ul class="cuentas">${rows}</ul>
       ${k ? `<div class="tot"><span>${boss ? 'Tú te quedas con' : `${kName} se queda con`}</span><b>${pesos(got(k))}</b></div>` : ''}
       <p class="suma">Entraron ${pesos(put)} y salen ${pesos(out)}.</p>
-      ${mine && !boss && mine.balance && !mine.hasPhone ? button('phone', 'Escribir mi Nequi para que me pasen', 'btn-primary') : ''}
+      ${mine && !boss && mine.balance && !mine.hasLlave ? button('llave', 'Escribir mi llave para que me pasen', 'btn-primary') : ''}
       ${(boss || app.state.isHost) ? `${left.length ? '' : button('end', 'Terminar', 'btn-primary')}${link('reopen', 'Seguir jugando')}` : ''}`,
   };
 }
@@ -340,7 +371,7 @@ function renderPrizeMoney() {
 // Al empezar otra ronda sin terminar esta, o al salir: qué pasa con la plata.
 export function cancelNote() {
   if (!roundOn() || !goalOpen()) return '';
-  const undone = Object.entries(room().winners).filter(([g]) => pot().round.paid[g]).map(([g, w]) => `${GOAL_LABEL[g].toLowerCase()} de ${w.name}`);
+  const undone = Object.entries(room().winners).filter(([g]) => pot().round.paid[g]).map(([g, w]) => `${GOAL_LABEL[g][0].toLowerCase()}${GOAL_LABEL[g].slice(1)} de ${w.name}`);
   return `Esta ronda no ha terminado: a cada quien se le devuelve lo que puso${undone.length ? `, y no cuenta la ${undone[0]}` : ''}.`;
 }
 export function leaveNote() {
@@ -409,6 +440,7 @@ export function renderPot() {
   const lobby = $('view-lobby').classList.contains('active');
   const on = moneyIsOn();
   if (on) noteBalance();
+  syncQr();
   if (lobby) {
     const box = $('plataBox');
     paintAbove(box, () => {
@@ -440,13 +472,13 @@ function openSheet() {
 }
 
 // ---------------------------------------------------------------------------
-// Hoja para escribir: un monto, un número de Nequi o una persona
+// Hoja para escribir: un monto, una llave o una persona
 // ---------------------------------------------------------------------------
 let form = null;
 const typed = (v) => Number(String(v).replace(/\D/g, '').slice(0, 9));
 function openForm(options) {
   form = { unit: '$', picked: null, ...options };
-  const { title, note = '', people, amount, label, chips = [], phone, phoneLabel = 'Tu número de Nequi', yes = 'Listo', alt, extra } = form;
+  const { title, note = '', people, amount, label, chips = [], llave, llaveLabel = 'Tu llave de Bre-B', yes = 'Listo', alt, extra } = form;
   setText('formTitle', title);
   setText('formNote', note);
   $('formNote').classList.toggle('hidden', !note);
@@ -457,9 +489,9 @@ function openForm(options) {
   setText('formAmountLabel', label || 'Cuánto');
   $('formChips').innerHTML = chips.map((v) => `<button type="button" data-value="${v}">${amountText(v)}</button>`).join('');
   $('formAmount').value = amount ? amountText(amount) : '';
-  $('formPhoneBox').classList.toggle('hidden', phone === undefined);
-  setText('formPhoneLabel', phoneLabel);
-  $('formPhone').value = phone ? showPhone(phone) : '';
+  $('formLlaveBox').classList.toggle('hidden', llave === undefined);
+  setText('formLlaveLabel', llaveLabel);
+  $('formLlave').value = llave ? showLlave(llave) : '';
   setText('formError', '');
   setText('btnFormYes', yes);
   $('btnFormAlt').classList.toggle('hidden', !alt);
@@ -486,13 +518,13 @@ function paintPeople() {
 }
 function submitForm(action) {
   if (!form) return;
-  const raw = $('formPhone').value.trim();
-  const phone = cleanPhone(raw);
-  if (form.phone !== undefined && raw && !phone) return setText('formError', 'Ese número no parece un celular: son 10 números y empieza por 3.');
+  const raw = $('formLlave').value.trim();
+  const llave = cleanLlave(raw);
+  if (form.llave !== undefined && raw && !llave) return setText('formError', BAD_LLAVE);
   const amount = typed($('formAmount').value);
   if (form.amount !== undefined && !amount) return setText('formError', 'Escribe cuánto.');
   if (form.amount !== undefined && form.unit === '$' && amount % 100 && amount !== form.exact) return setText('formError', 'Que sea de $100 en $100.');
-  const problem = action({ amount, phone, pid: form.picked });
+  const problem = action({ amount, llave, pid: form.picked });
   if (problem) return setText('formError', problem);
   closeForm();
 }
@@ -511,40 +543,40 @@ function askOther(what) {
 function askKeeper() {
   const mine = me();
   const here = room().players;
-  const label = (pid) => (pid === mine.pid ? 'Tu número de Nequi' : `Nequi de ${playerOf(pid).name} (o lo escribe en su celular)`);
+  const label = (pid) => (pid === mine.pid ? 'Tu llave de Bre-B' : `Llave de ${playerOf(pid).name} (o la escribe en su celular)`);
   const now = playerOf(pot().keeper) ? pot().keeper : mine.pid;
   const others = pot().people.some((p) => p.pid !== pot().keeper && p.balance);
-  const only = !app.state.isHost; // quien la guarda, sin dirigir, solo cambia su número
+  const only = !app.state.isHost; // quien la guarda, sin dirigir, solo cambia su llave
   openForm({
-    title: only ? 'Tu Nequi' : 'Quién guarda la plata',
-    note: only ? 'Los demás lo ven para pasarte su plata.' : others ? `Ya hay ${pesos(pot().held)} guardados: si cambias de persona, hay que pasárselos.` : 'Todos le pasan a esa persona, y al final ella reparte.',
+    title: only ? 'Tu llave de Bre-B' : 'Quién guarda la plata',
+    note: only ? 'Todos en la sala la ven para pasarte su plata.' : others ? `Ya hay ${pesos(pot().held)} guardados: si cambias de persona, hay que pasárselos.` : 'Todos le pasan a esa persona, y al final ella reparte.',
     people: only ? null : { list: here, now, label },
-    phone: (now === pot().keeper && pot().phone) || (now === mine.pid ? myPhone() : ''),
-    phoneLabel: label(now),
-    then: ({ pid, phone }) => {
+    llave: (now === pot().keeper && pot().llave) || (now === mine.pid ? myLlave() : ''),
+    llaveLabel: label(now),
+    then: ({ pid, llave }) => {
       const who = pid || mine.pid;
-      if (who === mine.pid && phone) write(NEQUI, phone);
-      send('setKeeper', { pid: who, phone });
+      if (who === mine.pid && llave) write(LLAVE, llave);
+      send('setKeeper', { pid: who, llave }, sendSavedQr);
     },
   });
 }
 // Le dice a quien guarda la plata que ya se la pasó.
 function tellSent(amount) {
-  const phone = myPhone();
+  const llave = myLlave();
   const go = (data) => send('potSent', data, () => app.toast(`Listo. Falta que ${(keeper() || {}).name} lo confirme.`));
-  if (amount && (phone || me().hasPhone)) return go({ amount, phone });
+  if (amount && (llave || me().hasLlave)) return go({ amount, llave });
   openForm({
     title: amount ? '¿A dónde te pasamos lo tuyo?' : 'Poner plata',
-    note: `${amount ? '' : `Pásale a ${(keeper() || {}).name}${pot().phone ? ` al Nequi ${showPhone(pot().phone)}` : ''} y toca «Ya los pasé». `}Al final te pasan lo que te quede. Tu número solo lo ve quien guarda la plata.`,
+    note: `${amount ? '' : `Pásale a ${(keeper() || {}).name}${pot().llave ? ` a la llave ${showLlave(pot().llave)}` : ''} y toca «Ya los pasé». `}Al final te pasan lo que te quede. Tu llave solo la ve quien guarda la plata.`,
     amount: amount ? undefined : (pot().buyIn || pot().price * 10),
     chips: amounts(),
-    phone: phone || (me().hasPhone ? undefined : ''),
+    llave: llave || (me().hasLlave ? undefined : ''),
     yes: amount ? 'Listo' : 'Ya los pasé',
-    alt: amount ? { label: 'No tengo Nequi', then: () => go({ amount }) } : null,
+    alt: amount ? { label: 'No tengo llave', then: () => go({ amount }) } : null,
     then: (f) => {
-      if (amount && !f.phone) return 'Escribe tu número, o toca «No tengo Nequi».';
-      if (f.phone) write(NEQUI, f.phone);
-      go({ amount: amount || f.amount, phone: f.phone });
+      if (amount && !f.llave) return 'Escribe tu llave, o toca «No tengo llave».';
+      if (f.llave) write(LLAVE, f.llave);
+      go({ amount: amount || f.amount, llave: f.llave });
     },
   });
 }
@@ -560,7 +592,7 @@ function openPerson(pid) {
   };
   openForm({
     title: self ? 'Tu plata' : p.name,
-    note: `${p.balance ? `Saldo ${pesos(p.balance)}.` : 'Todavía sin saldo.'}${p.put ? ` ${self ? 'Has puesto' : 'Ha puesto'} ${pesos(p.put)}.` : ''}${phones[pid] && !self ? ` Nequi ${showPhone(phones[pid])}.` : ''}`,
+    note: `${p.balance ? `Saldo ${pesos(p.balance)}.` : 'Todavía sin saldo.'}${p.put ? ` ${self ? 'Has puesto' : 'Ha puesto'} ${pesos(p.put)}.` : ''}${llaves[pid] && !self ? ` Llave ${showLlave(llaves[pid])}.` : ''}`,
     amount: pot().buyIn || pot().price * 10,
     chips: p.balance && inLobby ? [...new Set([...amounts(), p.balance])].sort((a, b) => a - b) : amounts(),
     exact: p.balance, // todo su saldo se le puede devolver, aunque no sea redondo
@@ -573,7 +605,7 @@ function openPerson(pid) {
   });
 }
 
-// El resumen para el grupo de la familia. Sin números de teléfono.
+// El resumen para el grupo de la familia. Sin las llaves de nadie.
 function summaryText() {
   const p = pot();
   const got = (x) => x.balance + x.sent;
@@ -595,10 +627,12 @@ const ACTIONS = {
   unsent: () => send('potUnsent'),
   person: (el) => openPerson(el.dataset.pid),
   got: (el) => send('potConfirm', { pid: el.dataset.pid, amount: Number(el.dataset.amount) }, () => app.toast(`✅ Anotado: ${person(el.dataset.pid).name} ya tiene su saldo.`)),
-  'copy-keeper': () => app.copyText(pot().phone, 'Número copiado. Pásale la plata y vuelve aquí.'),
-  'copy-phone': (el) => {
+  'copy-keeper': () => app.copyText(pot().llave, 'Llave copiada. Pásale la plata y vuelve aquí.'),
+  qr: openQr,
+  'qr-row': touchQr,
+  'copy-llave': (el) => {
     const { pid } = el.dataset;
-    app.copyText(phones[pid], `Nequi de ${person(pid).name} copiado. Pásale ${pesos(person(pid).balance)}.`);
+    app.copyText(llaves[pid], `Llave de ${person(pid).name} copiada. Pásale ${pesos(person(pid).balance)}.`);
     copied.add(pid);
     renderPot();
   },
@@ -607,10 +641,10 @@ const ACTIONS = {
     copied.delete(el.dataset.pid);
     send('potPaid', { pid: el.dataset.pid, on: false });
   }),
-  phone: () => openForm({ title: 'Tu Nequi', note: `Solo lo ve ${(keeper() || {}).name}, para pasarte lo tuyo.`, phone: myPhone(), then: ({ phone }) => {
-    if (!phone) return 'Escribe tu número.';
-    write(NEQUI, phone);
-    send('potPhone', { phone });
+  llave: () => openForm({ title: 'Tu llave de Bre-B', note: `Solo la ve ${(keeper() || {}).name}, para pasarte lo tuyo.`, llave: myLlave(), llaveLabel: 'Celular, correo, documento o la que empieza por @', then: ({ llave }) => {
+    if (!llave) return 'Escribe tu llave.';
+    write(LLAVE, llave);
+    send('potLlave', { llave });
   } }),
   close: () => closeAccounts(),
   reopen: () => { copied.clear(); send('potClose', { on: false }); },
@@ -648,7 +682,7 @@ export function setupPot(shared) {
     if (!on) return setPot({ on });
     // La primera vez, como se jugó la última. Después, como estaba.
     const saved = !pot() || !pot().held ? read(CONFIG, {}) : {};
-    setPot({ on, phone: myPhone(), ...saved });
+    setPot({ on, llave: myLlave(), ...saved });
   });
   $('potPrice').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-value]');
@@ -663,6 +697,8 @@ export function setupPot(shared) {
     if (btn) return btn.dataset.value === 'otro' ? askOther('first') : setPot({ first: Number(btn.dataset.value) });
   });
   $('potKeeper').addEventListener('click', askKeeper);
+  $('potQr').addEventListener('click', touchQr);
+  setupQr(app, { pot, keeper, isKeeper, openForm, renderPot, showLlave });
 
   // La hoja para escribir
   $('formAmount').addEventListener('input', () => {
@@ -682,9 +718,9 @@ export function setupPot(shared) {
     if (!btn) return;
     form.picked = btn.dataset.pid;
     paintPeople();
-    setText('formPhoneLabel', form.people.label(form.picked));
-    const known = form.picked === pot().keeper ? pot().phone : form.picked === me().pid ? myPhone() : '';
-    $('formPhone').value = known ? showPhone(known) : '';
+    setText('formLlaveLabel', form.people.label(form.picked));
+    const known = form.picked === pot().keeper ? pot().llave : form.picked === me().pid ? myLlave() : '';
+    $('formLlave').value = known ? showLlave(known) : '';
   });
   $('moneyForm').addEventListener('submit', (e) => { e.preventDefault(); if (form) submitForm(form.then); });
   $('btnFormAlt').addEventListener('click', () => {
@@ -697,15 +733,15 @@ export function setupPot(shared) {
   $('btnFormClose').addEventListener('click', closeForm);
 
   socket.on('potCopy', (data) => keepCopy(data.roomId, data.copy));
-  socket.on('potPhones', (data) => { phones = data || {}; renderPot(); });
+  socket.on('potLlaves', (data) => { llaves = data || {}; renderPot(); });
   // Avisos que solo le llegan a esta persona.
   socket.on('money', (data) => {
     const amount = pesos(data.amount || 0);
     const k = pot() && keeper() ? keeper().name : '';
     const text = {
-      sent: `💰 ${data.name} dice que te pasó ${amount}. Mira tu Nequi y confírmalo.`,
+      sent: `💰 ${data.name} dice que te pasó ${amount}. Mira tu banco y confírmalo.`,
       ok: `✅ ${k} confirmó tus ${amount}.`,
-      no: `⚠️ A ${k} no le llegaron tus ${amount}. Revisa tu Nequi.`,
+      no: `⚠️ A ${k} no le llegaron tus ${amount}. Revisa tu banco.`,
       back: `💰 ${k} te devolvió ${amount}.`,
       refund: `💰 La ronda no terminó: te devolvieron ${amount}.`,
       paid: `💰 ${k} ya te pasó ${amount}.`,
@@ -716,4 +752,4 @@ export function setupPot(shared) {
     if (data.type === 'sent' || data.type === 'ok') app.pop();
   });
 }
-export function forgetPot() { phones = {}; copied.clear(); shown = null; openAll = false; closeForm(); $('plataModal').classList.add('hidden'); }
+export function forgetPot() { llaves = {}; copied.clear(); shown = null; openAll = false; closeForm(); forgetQr(); $('plataModal').classList.add('hidden'); }

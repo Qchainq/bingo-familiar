@@ -24,8 +24,8 @@ const press = (page, action, scope = '#plataBox') => page.click(`${scope} [data-
 const seg = (page, id) => page.$$(`#${id} button`).map((b) => (b.classList.contains('active') ? `[${b.textContent}]` : b.textContent)).join(' ');
 
 // Ana abre la sala en su celular y pone a apostar: $1.000 por cartón, guarda ella la plata.
-async function host({ mode = 'linea-completa', cards = 1, play = true, phone = '3001112233' } = {}) {
-  const ana = track(await h.openPage('/', { name: 'Ana', store: phone ? { bingoNequi: JSON.stringify(phone) } : {} }));
+async function host({ mode = 'linea-completa', cards = 1, play = true, llave = '3001112233' } = {}) {
+  const ana = track(await h.openPage('/', { name: 'Ana', store: llave ? { bingoLlave: JSON.stringify(llave) } : {} }));
   ana.click('#btnShowCreate');
   if (!play) ana.click('[data-play="false"]');
   ana.click('#btnCreate');
@@ -38,7 +38,7 @@ async function host({ mode = 'linea-completa', cards = 1, play = true, phone = '
   return { ana, room };
 }
 const bet = async (ana) => { ana.click('#potOn [data-value="1"]'); await until('se apuesta', () => ana.visible('#plataBox')); };
-async function guest(room, name, store = { bingoNequi: '"3150000000"' }) {
+async function guest(room, name, store = { bingoLlave: '"3150000000"' }) {
   return track(await h.joinWithPage(room.id, name, { store }));
 }
 // Con la plata de Freddy (en su página) ya confirmada por Ana.
@@ -46,7 +46,7 @@ async function betting(options) {
   const { ana, room } = await host(options);
   await bet(ana);
   const freddy = await guest(room, 'Freddy');
-  await has(freddy, '#plataBox', 'Pásale a Ana por Nequi');
+  await has(freddy, '#plataBox', 'Pásale a Ana por Bre-B');
   press(freddy, 'sent');
   await until('a Ana le aparece', () => ana.$('#plataBox [data-do="got"]'));
   press(ana, 'got');
@@ -102,7 +102,7 @@ test('sin apostar, la sala queda como siempre; solo quien dirige puede poner a a
 });
 
 test('al marcar "Apostando" se abre la configuración, y el resumen dice cuánto es', async () => {
-  const { ana, room } = await host({ cards: 2, phone: '' });
+  const { ana, room } = await host({ cards: 2, llave: '' });
   for (const n of ['Freddy', 'Luis', 'Marta']) await h.joinRoom(room.id, n);
   await bet(ana);
   await has(ana, '#potSum', '4 jugadores con 2 cartones: cada ronda pone $2.000 cada uno y el pozo es de $8.000. Con $10.000 alcanza para 5 rondas.');
@@ -110,7 +110,7 @@ test('al marcar "Apostando" se abre la configuración, y el resumen dice cuánto
   assert.equal(seg(ana, 'potBuyIn'), '$5.000 [$10.000] $20.000 Libre');
   assert.equal(seg(ana, 'potFirst'), '20 y 80 [30 y 70] 50 y 50 Otro');
   assert.equal(ana.text('#potBar'), 'Línea$2.400Cartón lleno$5.600');
-  assert.match(ana.text('#potKeeper'), /Ana \(tú\)Falta su número de Nequi/);
+  assert.match(ana.text('#potKeeper'), /Ana \(tú\)Falta su llave de Bre-B/);
 
   ana.click('#potPrice [data-value="2000"]');
   await until('la entrada sube con el precio', () => seg(ana, 'potBuyIn') === '$10.000 [$20.000] $40.000 Libre');
@@ -135,15 +135,15 @@ test('al marcar "Apostando" se abre la configuración, y el resumen dice cuánto
   ana.click('[data-mode="carton-lleno"]');
   await until('sin reparto', () => !ana.visible('#potSplitBox'));
 
-  // El Nequi de quien guarda la plata: mal escrito no pasa.
+  // La llave de quien guarda la plata: mal escrita no pasa.
   ana.click('#potKeeper');
-  ana.type('#formPhone', '12345');
+  ana.type('#formLlave', '12345');
   ana.click('#btnFormYes');
-  assert.match(ana.text('#formError'), /no parece un celular/);
-  ana.type('#formPhone', '+57 300 111 2233');
+  assert.match(ana.text('#formError'), /no está bien escrita/);
+  ana.type('#formLlave', '+57 300 111 2233');
   ana.click('#btnFormYes');
-  await has(ana, '#potKeeper', 'Nequi 300 111 2233');
-  assert.equal(ana.window.localStorage.getItem('bingoNequi'), '"3001112233"', 'la próxima vez ya lo sabe');
+  await has(ana, '#potKeeper', 'Llave 300 111 2233');
+  assert.equal(ana.window.localStorage.getItem('bingoLlave'), '"3001112233"', 'la próxima vez ya lo sabe');
 
   // Volver a jugar sin apostar cierra todo.
   ana.click('#potOn [data-value="0"]');
@@ -157,7 +157,7 @@ test('cada quien pasa su plata, y entra cuando quien la guarda la confirma', asy
   const freddy = await guest(room, 'Freddy', {});
   const luis = await guest(room, 'Luis');
   await has(freddy, '#plataBox', 'Aquí se juega apostando');
-  assert.match(freddy.text('#plataBox .nq'), /Pásale a Ana por Nequi300 111 2233\$10\.000/);
+  assert.match(freddy.text('#plataBox .nq'), /Pásale a Ana por Bre-B300 111 2233\$10\.000/);
   assert.equal(freddy.text('#lobbyReady'), 'Pon tu plata para jugar');
   await has(ana, '#lobbyReady', '1 de 3 ya pusieron su plata');
   assert.equal(freddy.$('#playerList').textContent.includes('Sin plata'), true);
@@ -166,15 +166,15 @@ test('cada quien pasa su plata, y entra cuando quien la guarda la confirma', asy
   press(freddy, 'sent');
   assert.equal(freddy.text('#formTitle'), '¿A dónde te pasamos lo tuyo?');
   freddy.click('#btnFormYes');
-  assert.match(freddy.text('#formError'), /No tengo Nequi/);
-  freddy.type('#formPhone', '300 222 3344');
+  assert.match(freddy.text('#formError'), /No tengo llave/);
+  freddy.type('#formLlave', '300 222 3344');
   freddy.click('#btnFormYes');
   await has(freddy, '#plataBox', 'Falta que Ana confirme tus $10.000');
   assert.equal(freddy.text('#lobbyReady'), 'Falta que Ana confirme tu plata');
   press(luis, 'sent'); // Luis ya lo tenía guardado: no le pregunta nada
   await until('Ana ve los dos', () => ana.$$('#plataBox [data-do="got"]').length === 2);
   assert.match(toast(ana), /dice que te pasó \$10\.000/);
-  assert.match(ana.text('#plataBox'), /Mira tu Nequi y confirma a quien ya te pasó\./);
+  assert.match(ana.text('#plataBox'), /Mira tu banco y confirma a quien ya te pasó\./);
 
   const row = () => ana.$$('#plataBox .cuentas li').find((li) => li.textContent.includes('Freddy'));
   row().querySelector('[data-do="got"]').dispatchEvent(new ana.window.MouseEvent('click', { bubbles: true }));
@@ -184,11 +184,11 @@ test('cada quien pasa su plata, y entra cuando quien la guarda la confirma', asy
 
   // A Luis no le llegó: lo dice tocando su nombre.
   ana.$$('#plataBox .who').find((b) => b.textContent.includes('Luis')).dispatchEvent(new ana.window.MouseEvent('click', { bubbles: true }));
-  assert.match(ana.text('#formNote'), /Nequi 315 000 0000/);
+  assert.match(ana.text('#formNote'), /Llave 315 000 0000/);
   assert.equal(ana.text('#btnFormExtra'), 'No me llegaron los $10.000');
   ana.click('#btnFormExtra');
   await until('Luis se entera', () => /no le llegaron tus \$10\.000/.test(toast(luis)));
-  await has(luis, '#plataBox', 'Pásale a Ana por Nequi');
+  await has(luis, '#plataBox', 'Pásale a Ana por Bre-B');
   // Se la da en efectivo.
   ana.$$('#plataBox .who').find((b) => b.textContent.includes('Luis')).dispatchEvent(new ana.window.MouseEvent('click', { bubbles: true }));
   assert.equal(ana.text('#btnFormYes'), 'Me dio esta plata');
@@ -321,13 +321,13 @@ test('al final cada quien ve cuánto le toca, y quien guarda la plata va marcand
   assert.deepEqual([ana.visible('#confirmNote'), ana.visible('#btnConfirmClose')], [false, true]);
   ana.click('#btnConfirmClose');
   await has(ana, '#plataBox', 'Cuentas claras');
-  assert.match(ana.text('#plataBox'), /1 ronda\. Pásale a cada quien lo suyo por Nequi\..*Freddy\$11\.000Copiar Nequi.*Tú te quedas con\$9\.000 Entraron \$20\.000 y salen \$20\.000\./);
+  assert.match(ana.text('#plataBox'), /1 ronda\. Pásale a cada quien lo suyo por Bre-B\..*Freddy\$11\.000Copiar llave.*Tú te quedas con\$9\.000 Entraron \$20\.000 y salen \$20\.000\./);
   assert.deepEqual([ana.visible('#btnStart'), ana.visible('#btnSummary'), ana.visible('#potBox')], [false, true, false]);
   await has(freddy, '#plataBox', '1 ronda. Ana te pasa $11.000.');
 
   let copied = '';
   ana.window.navigator.clipboard = { writeText: (t) => { copied = t; return Promise.resolve(); } };
-  press(ana, 'copy-phone');
+  press(ana, 'copy-llave');
   assert.equal(copied, '3150000000');
   await until('y ahora se marca', () => ana.$('#plataBox [data-do="paid"]'));
   press(ana, 'paid');
@@ -343,8 +343,8 @@ test('al final cada quien ve cuánto le toca, y quien guarda la plata va marcand
   // Se equivocó: lo desmarca, y lo vuelve a marcar.
   press(ana, 'unpaid');
   ana.click('#btnAskYes');
-  await until('pendiente otra vez', () => ana.$('#plataBox [data-do="copy-phone"]'));
-  press(ana, 'copy-phone');
+  await until('pendiente otra vez', () => ana.$('#plataBox [data-do="copy-llave"]'));
+  press(ana, 'copy-llave');
   await until('por marcar', () => ana.$('#plataBox [data-do="paid"]'));
   press(ana, 'paid');
   await until('puede terminar', () => ana.$('#plataBox [data-do="end"]'));
@@ -352,6 +352,90 @@ test('al final cada quien ve cuánto le toca, y quien guarda la plata va marcand
   ana.click('#btnAskYes');
   await until('queda sin apostar', () => !ana.visible('#plataBox') && !freddy.visible('#plataBox') && ana.visible('#btnStart'));
   await until('y sin copias', () => freddy.window.localStorage.getItem('bingoPozo') === '{}');
+});
+
+// Una imagen de verdad, chiquita: el navegador de las pruebas no tiene cómo recortar fotos.
+const QR = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const upload = (page, image = QR) => new Promise((done) => page.inside.socket.emit('potQr', { image }, done));
+
+test('el QR de quien guarda la plata lo ven todos, y se puede ampliar, guardar y quitar', async () => {
+  const { ana, room } = await host({ llave: '@ana1234' });
+  await bet(ana);
+  assert.match(ana.text('#potQr'), /Subir tu QR de Bre-B/);
+  let asked = 0;
+  ana.$('#qrFile').click = () => { asked += 1; };
+  ana.click('#potQr');
+  assert.equal(asked, 1, 'abre las fotos del celular');
+  const freddy = await guest(room, 'Freddy');
+  await has(freddy, '#plataBox .nq', 'Pásale a Ana por Bre-B@ana1234$10.000');
+  assert.equal(freddy.$('.qr-mini'), null);
+
+  assert.equal((await upload(ana)).ok, true);
+  await until('le sale a Freddy', () => freddy.$('.qr-mini img'));
+  await has(ana, '#potQr', 'QR de Bre-BYa lo ven todos');
+  press(freddy, 'qr');
+  assert.equal(freddy.visible('#qrModal'), true);
+  assert.equal(freddy.$('#qrBig').getAttribute('src'), QR);
+  assert.equal(freddy.text('#qrLlave'), '@ana1234');
+  assert.deepEqual(['btnQrSave', 'btnQrCopy', 'btnQrChange', 'btnQrRemove'].map((id) => freddy.visible(`#${id}`)), [true, true, false, false]);
+  let copied = '';
+  freddy.window.navigator.clipboard = { writeText: (x) => { copied = x; return Promise.resolve(); } };
+  freddy.click('#btnQrCopy');
+  assert.equal(copied, '@ana1234');
+
+  ana.click('#potQr');
+  assert.deepEqual(['btnQrSave', 'btnQrCopy', 'btnQrChange', 'btnQrRemove'].map((id) => ana.visible(`#${id}`)), [false, false, true, true]);
+  ana.click('#btnQrRemove');
+  ana.click('#btnAskYes');
+  await until('se quita en todos', () => !freddy.$('.qr-mini') && !freddy.visible('#qrModal') && !ana.visible('#qrModal'));
+  assert.match(ana.text('#potQr'), /Subir tu QR/);
+});
+
+test('sin llave basta con el QR; quien guarda la plata sin dirigir también lo puede subir', async () => {
+  const { ana, room } = await host({ llave: '' });
+  await bet(ana);
+  const marta = await guest(room, 'Marta', {});
+  const freddy = await guest(room, 'Freddy');
+  await until('están todos', () => ana.inside.state.room.players.length === 3);
+  assert.ok(ana.$('#plataBox [data-do="keeper"]'), 'a Ana le pide la llave');
+  await upload(ana);
+  await has(ana, '#potKeeper', 'Le pasan con el QR');
+  assert.equal(ana.$('#plataBox [data-do="keeper"]'), null, 'con el QR ya no hace falta');
+  await has(freddy, '#plataBox .nq', 'Pásale a Ana con este QR');
+  assert.ok(freddy.$('#plataBox .btn-primary[data-do="qr"]'));
+  assert.equal(freddy.$('#plataBox [data-do="copy-keeper"]'), null);
+
+  // Ahora la guarda Marta: el QR de Ana ya no sirve, y Marta sube el suyo.
+  ana.click('#potKeeper');
+  ana.$$('#formPeople button').find((b) => /Marta/.test(b.textContent)).click();
+  ana.click('#btnFormYes');
+  await until('ya no está el de Ana', () => !freddy.$('.qr-mini'));
+  await until('Marta la guarda', () => marta.$('#plataBox [data-do="qr-row"]'));
+  assert.match(ana.text('#potQr'), /Subir el QR de Marta/);
+  assert.equal(freddy.$('#plataBox [data-do="qr-row"]'), null);
+  assert.equal((await upload(marta)).ok, true);
+  await has(freddy, '#plataBox .nq', 'Pásale a Marta con este QR');
+  assert.equal((await upload(freddy)).ok, false, 'los demás no lo pueden cambiar');
+});
+
+test('el QR que ya subió vuelve solo en la próxima sala', async () => {
+  const ana = track(await h.openPage('/', { name: 'Ana', store: { bingoQr: JSON.stringify(QR) } }));
+  ana.click('#btnShowCreate');
+  ana.click('#btnCreate');
+  await until('su sala', () => ana.view() === 'lobby' && ana.inside.state.room);
+  await bet(ana);
+  await has(ana, '#potQr', 'Ya lo ven todos');
+  assert.equal(h.rooms.get(ana.inside.state.room.id).qr.image, QR);
+});
+
+test('si el servidor se reinicia, un celular le devuelve el QR', async () => {
+  const { ana, freddy, room } = await betting();
+  await upload(ana);
+  await until('Freddy lo guardó', () => /iVBOR/.test(freddy.window.localStorage.getItem('bingoQrSala') || ''));
+  await until('las copias están al día', () => [ana, freddy].every((p) => JSON.parse(p.window.localStorage.getItem('bingoPozo') || '{}')[room.id]?.copy === room.copy.text));
+  crash(room);
+  await until('la sala vuelve con su QR', () => h.rooms.get(room.id)?.qr?.image === QR);
+  await until('y se ve', () => freddy.view() === 'lobby' && freddy.$('#plataBox [data-do="qr"]'));
 });
 
 test('si el servidor se reinicia, las páginas vuelven solas con los saldos', async () => {
@@ -380,29 +464,29 @@ test('sin conexión con esa sala, la portada no olvida que tenía plata ahí', a
   await has(again, '#plataBox', 'Tu saldo$10.000');
 });
 
-test('al cerrar, solo le pide el Nequi a quien no lo ha dado, y quien paga lo recibe', async () => {
+test('al cerrar, solo le pide la llave a quien no la ha dado, y quien paga la recibe', async () => {
   const { ana, freddy, room } = await betting();
   const luis = await guest(room, 'Luis', {});
   await until('Ana ve a Luis', () => /Luis/.test(ana.text('#plataBox')));
   const cash = room.pot.accounts.get(find(room, 'Luis').pid) || {};
-  assert.equal(cash.phone || '', '');
+  assert.equal(cash.llave || '', '');
   [...ana.$$('#plataBox .who')].find((e) => /Luis/.test(e.textContent)).click();
   await until('la hoja de Luis', () => ana.visible('#formModal'));
   ana.click('#btnFormYes');
   await has(luis, '#plataBox', 'Tu saldo');
   press(ana, 'close');
   if (ana.visible('#askModal')) ana.click('#btnAskYes');
-  await has(luis, '#plataBox', 'Escribir mi Nequi para que me pasen');
+  await has(luis, '#plataBox', 'Escribir mi llave para que me pasen');
   await has(freddy, '#plataBox', 'Cuentas claras');
-  assert.doesNotMatch(freddy.text('#plataBox'), /Escribir mi Nequi/, 'Freddy ya lo dio');
-  press(luis, 'phone');
-  luis.$('#formPhone').value = '320 111 2233';
+  assert.doesNotMatch(freddy.text('#plataBox'), /Escribir mi llave/, 'Freddy ya la dio');
+  press(luis, 'llave');
+  luis.$('#formLlave').value = '320 111 2233';
   luis.click('#btnFormYes');
-  await until('ya no se lo pide', () => !/Escribir mi Nequi/.test(luis.text('#plataBox')));
+  await until('ya no se lo pide', () => !/Escribir mi llave/.test(luis.text('#plataBox')));
   let copied = '';
   ana.window.navigator.clipboard = { writeText: (x) => { copied = x; return Promise.resolve(); } };
-  await until('Ana puede copiar los dos', () => ana.$$('#plataBox [data-do="copy-phone"]').length === 2);
-  [...ana.$$('#plataBox li')].find((e) => /Luis/.test(e.textContent)).querySelector('[data-do="copy-phone"]').click();
+  await until('Ana puede copiar los dos', () => ana.$$('#plataBox [data-do="copy-llave"]').length === 2);
+  [...ana.$$('#plataBox li')].find((e) => /Luis/.test(e.textContent)).querySelector('[data-do="copy-llave"]').click();
   assert.equal(copied, '3201112233');
 });
 
@@ -445,19 +529,19 @@ test('si la sala no se puede recuperar, el celular dice cuánto saldo tenía', a
 test('otra persona puede guardar la plata: ella confirma y le salen los números', async () => {
   const { ana, room } = await host();
   await bet(ana);
-  const marta = await guest(room, 'Marta', { bingoNequi: '"3209998877"' });
+  const marta = await guest(room, 'Marta', { bingoLlave: '"3209998877"' });
   const freddy = await guest(room, 'Freddy');
   await until('están', () => ana.inside.state.room.pot.people.length === 3);
   ana.click('#potKeeper');
   ana.$$('#formPeople button').find((b) => b.textContent.includes('Marta')).dispatchEvent(new ana.window.MouseEvent('click', { bubbles: true }));
-  assert.match(ana.text('#formPhoneLabel'), /Nequi de Marta/);
-  assert.equal(ana.$('#formPhone').value, '', 'no propone el número de Ana para otra persona');
+  assert.match(ana.text('#formLlaveLabel'), /Llave de Marta/);
+  assert.equal(ana.$('#formLlave').value, '', 'no propone el número de Ana para otra persona');
   ana.click('#btnFormYes');
   await until('Marta se entera', () => /Ahora tú guardas la plata/.test(toast(marta)));
   press(marta, 'keeper');
-  assert.equal(marta.$('#formPhone').value, '320 999 8877');
+  assert.equal(marta.$('#formLlave').value, '320 999 8877');
   marta.click('#btnFormYes');
-  await has(freddy, '#plataBox .nq', 'Pásale a Marta por Nequi320 999 8877$10.000');
+  await has(freddy, '#plataBox .nq', 'Pásale a Marta por Bre-B320 999 8877$10.000');
   press(freddy, 'sent');
   await until('le llega a Marta', () => marta.$('#plataBox [data-do="got"]'));
   assert.equal(ana.$('#plataBox [data-do="got"]'), null);
@@ -509,6 +593,23 @@ test('"No juego la próxima" es de una sola ronda, y un nombre con símbolos no 
   ana.click('#btnReset');
   ana.click('#btnConfirmKeep');
   await until('a la siguiente juega', () => account(room, 'Freddy').balance === 9000);
+});
+
+test('la TV muestra el QR para apostar solo en la espera y mientras se apuesta', async () => {
+  const tv = track(await h.openTv());
+  const room = tv.room();
+  const ana = await h.client();
+  Object.assign(ana, await ana.send('joinRoom', { roomId: room.id, name: 'Ana', cards: 1 }));
+  await ana.send('setPot', { on: true, price: 1000, buyIn: 10000, llave: '@ana1234' });
+  const showing = () => tv.$('#s2').classList.contains('con-pay');
+  await until('se apuesta', () => /Cada cartón vale/.test(tv.text('#foot')));
+  assert.equal(showing(), false);
+  await ana.send('potQr', { image: QR });
+  await until('lo muestra', showing);
+  assert.equal(tv.$('#payQr').getAttribute('src'), QR);
+  assert.match(tv.text('#payTo'), /Pásale a Ana/);
+  await ana.send('setPot', { on: false });
+  await until('sin apostar se quita', () => !showing());
 });
 
 test('en la TV, con empate dice cuánto es para cada uno, y quien solo dirige no debe plata', async () => {

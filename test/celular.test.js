@@ -86,7 +86,7 @@ const numOf = (me, card, i) => me.cards[card].cells[i].num;
 test('al empezar se explica cómo se gana, sin tapar la primera balota', async () => {
   const { host, page, room, me } = await playingWith(1, 'marco');
   assert.equal(page.$('#startCard').classList.contains('hidden'), false);
-  assert.equal(page.text('#startGoal'), 'Gana quien complete el borde del cartón.');
+  assert.equal(page.text('#startGoal'), 'Gana quien llene todo el borde del cartón: 16 números.');
   await h.draw(host, room, [numOf(me, 0, 0)]);
   await h.until('se quita al salir la balota', () => page.$('#startCard').classList.contains('hidden'));
 });

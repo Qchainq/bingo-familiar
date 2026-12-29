@@ -2,7 +2,7 @@
 // los celulares. Va aparte de app.js, y se compila para Chrome 63, porque los navegadores de
 // TV son viejos: aquí nada de funciones más nuevas (flatMap, Object.fromEntries, matchAll…).
 import {
-  AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS_CLIENT, SPIN_MS,
+  AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS, SPIN_MS,
   baseUrl, esc, letterFor, modeOf, patternSvg, pesos,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
@@ -118,7 +118,7 @@ function alertText(text) {
 // ---------------------------------------------------------------------------
 // Lo que pasa en la sala
 // ---------------------------------------------------------------------------
-const goalsOf = (r) => MODE_GOALS_CLIENT[modeOf(r).id];
+const goalsOf = (r) => MODE_GOALS[modeOf(r).id];
 const currentGoal = (r) => goalsOf(r).find((g) => !r.winners[g]) || null;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -268,6 +268,7 @@ function renderLobby(r) {
     setText('url', base.replace(/^https?:\/\//, ''));
     renderQr(`${base}/?room=${r.id}`);
   }
+  renderPay(r);
   const all = r.players;
   $('s2').classList.toggle('vacia', !all.length);
   setHtml('famT', all.length ? `Ya están aquí<span>${plural(all.length, 'jugador', 'jugadores')}</span>` : 'Todavía no ha entrado nadie');
@@ -288,6 +289,27 @@ function renderLobby(r) {
   setHtml('foot', all.length
     ? `${patternSvg(modeOf(r))}<div>${closing ? 'Cuentas claras' : `Se juega: ${modeOf(r).name}`}<em>${closing ? 'Cada quien ve en su celular cuánto le toca.' : host ? `${bet}${esc(host.name)} ${bet ? 'comienza' : 'dirige y comienza el juego'} desde su celular.` : bet}</em></div>`
     : `<div>¿Ya tienen una sala en el celular?<em>Quien dirige toca «Mostrar en una TV» y escribe ${r.id}.</em></div>`);
+}
+
+// Apostando: el QR de Bre-B para pasarle la plata a quien la guarda, si lo subió.
+let pay = { id: '', image: '', at: 0 };
+function renderPay(r) {
+  const qr = r.pot && r.pot.on && !r.pot.closing ? r.pot.qr : null;
+  if (!qr) pay = { id: '', image: '', at: 0 };
+  else if (qr.id !== pay.id) pay = { id: qr.id, image: '', at: 0 };
+  if (qr && qr.ready && !pay.image && Date.now() - pay.at > 5000) {
+    pay.at = Date.now();
+    socket.emit('getPotQr', {}, (resp) => {
+      if (!resp || !resp.ok || resp.id !== pay.id) return;
+      pay.image = resp.image;
+      if (state.room) renderPay(state.room);
+    });
+  }
+  $('s2').classList.toggle('con-pay', !!pay.image);
+  if (!pay.image) return;
+  const keeper = r.pot.people.find((x) => x.pid === r.pot.keeper);
+  setHtml('payTo', `Para apostar<b>Pásale a ${esc(keeper ? keeper.name : '')}</b><small>Con la app de tu banco</small>`);
+  if ($('payQr').getAttribute('src') !== pay.image) $('payQr').src = pay.image;
 }
 
 let qrUrl = '';
@@ -351,6 +373,7 @@ function renderGoal(r) {
       : goals.length > 1 ? 'Primero se juega:' : 'Se juega:');
   setHtml('g2', hot ? esc(hot) : `${label}${prize ? ` <span class="plata">${pesos(prize)}</span>` : ''}`);
   $('g2').className = hot.length > 29 ? 'chico' : hot.length > 22 || (prize && !hot) ? 'medio' : '';
+  for (const size of ['medio', 'chico']) if ($('g2').scrollWidth > $('g2').clientWidth) $('g2').className = size; // un nombre ancho no se monta sobre la cuenta
   $('game').classList.toggle('hot', !!hot);
   setHtml('pat', patternOf(r, goal));
 }
