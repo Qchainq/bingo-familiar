@@ -3,10 +3,11 @@ import {
   baseUrl, esc, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg, pesos,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
+import { followRoom } from './comun/estado.js';
 import { keepAwakeWhile, playAwakeVideo, releaseWakeLock, requestWakeLock } from './comun/pantalla.js';
 import {
-  VOICES, almostSound, announceAlmost, announceBall, announceStart, announceWin, audioCtx, chime, fanfare, fetchVoice,
-  hush, popSound, prefetchVoice, previewVoice, restartAudio, setupVoice, singing, sings, voiceDir, wakeAudio,
+  VOICES, almostSound, announceAlmost, announceBall, announceStart, announceWin, audioCtx, chime, fanfare, fetchBall,
+  hush, popSound, prefetchVoice, previewVoice, restartAudio, setupVoice, singing, sings, voiceDir, wakeAudio, warmVoice,
 } from './comun/voz.js';
 import * as voz from './comun/voz.js';
 import * as pozo from './pozo.js';
@@ -16,7 +17,7 @@ const $ = (id) => document.getElementById(id);
 
 // Por internet conviene conectar directo por WebSocket (menos latencia).
 // Si WebSocket falla, Socket.IO intenta automáticamente con polling.
-const socket = io({ transports: ['websocket', 'polling'], tryAllTransports: true });
+const socket = io({ transports: ['websocket', 'polling'], tryAllTransports: true, auth: { changes: true } });
 
 const state = {
   roomId: null,
@@ -223,6 +224,7 @@ setupVoice(state, soundMode);
 // Llegó o se fue la TV, o el mando cambió de manos: aquí se empieza o se deja de cantar.
 let sangHere = false;
 function syncVoice() {
+  warmVoice();
   if (sings() === sangHere) return;
   sangHere = sings();
   if (!sangHere) hush();
@@ -915,10 +917,11 @@ function tellRecovered(resp) {
 
 let connectedBefore = false;
 socket.on('connect', () => {
-  // Tras un corte puede haber una versión nueva publicada: se vuelve a consultar.
-  if (connectedBefore) loadServerInfo();
+  // Tras un corte puede haber una versión nueva publicada: se vuelve a consultar. Y si estaba dormido, no contestó.
+  if (connectedBefore || !serverInfo) loadServerInfo();
   connectedBefore = true;
   if ($('toast')) $('toast').classList.remove('show'); // ya no aplica el "Conexión perdida"
+  showWaking('');
   const sess = readSession();
   if (!sess) return;
   // Se abrió el enlace de OTRA sala: no arrastrar a la anterior. Si esa partida sigue
@@ -943,10 +946,40 @@ $('btnResume').addEventListener('click', () => {
 
 socket.on('disconnect', () => {
   joining(false);
+  creating(false);
   toast('⚠️ Conexión perdida. Reconectando…', 60000); // se queda hasta que vuelva
 });
 
+// Se abrió la página y el juego no contesta: casi siempre es que el servidor gratis estaba dormido.
+// En vez de un error, se dice qué pasa y cuánto falta. Ya se puede escribir el nombre y tocar «Unirme».
+function showWaking(text) {
+  $('homeWake').classList.toggle('hidden', !text);
+  $('homeLead').classList.toggle('hidden', !!text);
+  if (text) $('homeWakeText').textContent = text;
+}
+// Safari de iPhone dice que no hay internet cuando la portada se abrió de la guardada, así que no basta con
+// creerle: si algo contesta, o al menos no falla de una vez, internet hay.
+async function noInternet() {
+  if (navigator.onLine !== false) return false;
+  const failed = fetch('/healthz', { cache: 'no-store' }).then(() => false, () => true);
+  return Promise.race([failed, new Promise((r) => { setTimeout(r, 1500, false); })]);
+}
+async function stillWaking() {
+  const offline = !connectedBefore && await noInternet();
+  if (connectedBefore) return;
+  const secs = (Date.now() - openedAt) / 1000;
+  showWaking(offline ? 'No tienes internet. Cuando vuelva, esto se conecta solo.'
+    : isLocalHost() ? 'Conectando con el bingo…'
+      : secs < 90 ? 'El servidor se duerme cuando nadie juega y tarda cerca de un minuto en despertar. Ve escribiendo tu nombre: esto se conecta solo.'
+        : 'Está tardando más de lo normal. Revisa tu internet; seguimos intentando.');
+  setTimeout(stillWaking, 3000);
+}
+const openedAt = Date.now();
+setTimeout(stillWaking, 2500);
+
 socket.on('connect_error', () => {
+  if (!connectedBefore && !$('homeWake').classList.contains('hidden')) return; // ya se está explicando
+  if (!connectedBefore && Date.now() - openedAt < 2500) return;
   toast('⚠️ No se puede conectar al servidor. Reintentando…', 60000);
 });
 
@@ -982,7 +1015,7 @@ function notifyScreens(old, data) {
   else toast(sings() ? '📺 La TV se desconectó: la voz vuelve a este celular.' : '📺 La TV se desconectó.', 4000);
 }
 
-socket.on('roomUpdate', (data) => {
+followRoom(socket, (data) => {
   notifyRoster(data);
   const before = state.room;
   state.room = data;
@@ -1049,7 +1082,7 @@ socket.on('ballDrawn', (data) => {
   if (!lateCard) hideStartCard(); // a quien acaba de entrar se le deja leer: se quita sola
   // La voz suena cuando la balota deja de girar, y lo mismo hará la siguiente.
   singing.until = data.nextIn ? Date.now() + data.nextIn + SPIN_MS : 0;
-  if (sings()) fetchVoice(`audio/${voiceDir()}/ball-${data.ball.num}.mp3`); // lista para cuando deje de girar
+  if (sings()) fetchBall(data.ball.num).catch(() => { /* se intenta al cantarla */ }); // lista para cuando deje de girar
   startBallSpin(data.ball, data.ballSeq);
 });
 
@@ -1179,7 +1212,9 @@ $('btnCreate').addEventListener('click', () => {
   if (!name) return;
   localStorage.setItem('bingoName', name);
   clearSession();
+  creating(true);
   socket.emit('createRoom', { name, play: createRole, ...myPrefs() }, (resp) => {
+    creating(false);
     if (!resp.ok) return ($('homeError').textContent = resp.error);
     $('homeError').textContent = '';
     state.roomId = resp.roomId;
@@ -1204,6 +1239,12 @@ $('btnJoin').addEventListener('click', () => {
   if (!code) return ($('homeError').textContent = 'Escribe el código de la sala.');
   join(code, name);
 });
+
+// Mientras el servidor despierta, tocar varias veces no debe crear varias salas.
+function creating(on) {
+  $('btnCreate').disabled = on;
+  $('btnCreate').textContent = on ? 'Creando…' : 'Crear sala';
+}
 
 function joining(on) {
   $('btnJoin').disabled = on;
@@ -1677,6 +1718,7 @@ function loadServerInfo() {
 function showVersion(info) {
   if (!info.version) return;
   const stale = !!info.assets && info.assets !== window.__BINGO_V__;
+  if (stale) renewAlone(info.assets);
   const label = [`Versión ${info.version}`, info.commit, info.date].filter(Boolean).join(' · ');
   document.querySelectorAll('.app-version').forEach((el) => {
     el.textContent = stale ? 'Hay una versión nueva. Toca para actualizar.' : label;
@@ -1687,6 +1729,19 @@ function showVersion(info) {
 document.querySelectorAll('.app-version').forEach((el) => el.addEventListener('click', () => {
   if (el.classList.contains('stale')) location.reload();
 }));
+
+// Si se abrió la portada guardada y ya hay otra versión, se renueva sola, una vez. Pero si la persona ya
+// está escribiendo, entrando o en una sala, no se le quita nada: le queda el aviso para tocar.
+let typed = false;
+$('view-home').addEventListener('input', () => { typed = true; });
+function renewAlone(version) {
+  const busy = typed || state.roomId || readSession() || $('btnJoin').disabled || $('btnCreate').disabled;
+  try {
+    if (busy || sessionStorage.getItem('bingoRenovada') === version) return;
+    sessionStorage.setItem('bingoRenovada', version);
+  } catch (e) { return; }
+  location.reload();
+}
 
 loadServerInfo();
 // En el computador hay sitio para dejar abierto el QR de la portada.
@@ -1948,7 +2003,7 @@ $('btnMoneyRoom').addEventListener('click', () => {
 });
 offerMoneyRoom();
 
-// PWA: service worker mínimo (permite "Instalar app" en el navegador)
+// Permite "Instalar app" y abrir la portada aunque el servidor esté dormido (sw.js)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(() => { /* sin SW */ });

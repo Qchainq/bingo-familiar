@@ -99,8 +99,9 @@ test('quien tenía guardada una voz que ya no está oye la de entrada', async ()
 test('en automático, el aviso de que alguien va a ganar no pisa ningún número y al final se dice', async () => {
   h.AUTO_SPEEDS.normal = [2400, 2400];
   let long = true; // al principio el aviso no cabe entre dos balotas
-  const { page, ana, card, next, log, spoken } = await singer({ seconds: (k) => (k.startsWith('casi') && long ? 5 : 0.05) });
+  const { page, room, ana, card, next, log, spoken } = await singer({ seconds: (k) => (k.startsWith('casi') && long ? 5 : 0.05) });
   const corners = h.numsOf(card, [0, 4, 20, 24]);
+  room.remainingBalls = [corners[3], ...room.remainingBalls.filter((x) => x !== corners[3])]; // la que falta, de última
   for (const n of corners.slice(0, 3)) await next(n);
   page.click('#btnAuto');
   await h.until('sale otra', () => spoken().filter((x) => x.startsWith('ball')).length >= 4, 9000);

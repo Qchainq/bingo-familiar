@@ -22,7 +22,7 @@ Repositorio: **https://github.com/Qchainq/bingo-familiar**
 Abre **https://bingo-familiar-co.onrender.com** en el PC del cantor y en los celulares. No hace falta tener la Mac encendida.
 
 - Está desplegado en **Render** (plan gratuito), con HTTPS y WebSocket.
-- El plan gratuito **duerme el servicio tras 15 minutos sin uso**: la primera visita después de un rato tarda **≈1 minuto** en despertar (el enlace no cambia y Render muestra una pantalla de espera). **Durante la partida no se duerme**, porque la actividad WebSocket cuenta como tráfico.
+- El plan gratuito **duerme el servicio tras 15 minutos sin uso**: la primera visita después de un rato tarda **≈1 minuto** en despertar (el enlace no cambia). Quien ya haya entrado antes desde ese navegador ve de una vez la portada, con el aviso de que está despertando, y se conecta sola; a quien entra por primera vez Render le muestra su propia pantalla de espera. **Durante la partida no se duerme**, porque la actividad WebSocket cuenta como tráfico.
 - Al cambiar el código hay que pulsar **Manual Deploy → Deploy latest commit** en el panel de Render (el repo se conectó como *Public Git repository*, así que no despliega solo con `git push`).
 
 ### 🏷️ ¿Qué versión está publicada?
@@ -57,7 +57,7 @@ npm test         # compila y corre las pruebas automáticas
 
 - Requiere **Node.js** (probado con v20+).
 - `PORT` es opcional (por defecto 3000); en la nube la plataforma lo inyecta.
-- `npm run build` = esbuild → `app.min.js`, `style.min.css`, `tv.min.js`, `tv.min.css`, `vendor/qrcode.min.js` + `scripts/build-br.js` (versión .br). `app.js` y `tv.js` comparten los archivos de `public/comun/`, y esbuild los junta. Los de la TV se compilan para navegadores de 2018 en adelante (`chrome63`).
+- `npm run build` = esbuild → `app.min.js`, `style.min.css`, `tv.min.js`, `tv.min.css`, `vendor/qrcode.min.js` + `scripts/build-br.js` (versión .br, y `audio/version.txt`: la huella de las grabaciones; **si cambia una voz hay que volver a compilar**). `app.js` y `tv.js` comparten los archivos de `public/comun/`, y esbuild los junta. Los de la TV se compilan para navegadores de 2018 en adelante (`chrome63`).
 - Endpoint de salud: `GET /healthz` → `ok`.
 
 ---
@@ -236,18 +236,21 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - ⏳ **Si la sala se pierde** (p. ej. reinicio de Render) y se jugaba sin apostar, la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
 - ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = pausa / automático · `Esc` = cerrar modales/chat.
 - 📱 **PWA**: `manifest.webmanifest` + iconos 192/512 + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
+- 😴 **Abre aunque el servidor duerma** (`sw.js`): la portada siempre se pide a la red, para tener la última versión. Si en 2,5 segundos no contesta el bingo, o contesta la página de espera de Render, se abre la que quedó guardada. El servidor firma la suya con `X-Bingo` y así se distinguen. Lo que se toque mientras tanto (*Unirme*, *Crear sala*) se hace al conectar, una sola vez. Si resulta que ya hay otra versión, la portada se renueva sola, salvo que estén escribiendo. Solo funciona con https o en `localhost`: por Wi‑Fi, con la dirección de la Mac, no se activa.
 - 🎨 **Sus colores en cualquier celular**: la página declara que sirve en claro y en oscuro (`color-scheme`), para que el modo oscuro de Android no la recoloree. Si aun así Samsung Internet la oscurece, en sus ajustes, en *Labs*, está la opción de usar el tema oscuro del propio sitio (*Use website dark theme*).
 - 🟰 **Se ve igual en iPhone, Android y TV**: la letra va con la app (*Figtree*, `public/fonts/`) y los emojis, las banderas y la estrella del cartón son dibujos propios (`public/comun/dibujos.js`), porque cada celular trae los suyos. Las preguntas ("¿Salir de la sala?") también son de la app y no del navegador. Lo único distinto: el botón de pantalla completa sale en Android, porque el iPhone no lo permite. Un emoji nuevo en la app necesita su dibujo (hay una prueba que lo revisa).
 - 🗂️ **La sala en dos pestañas**: cada QR que se escanea abre otra. Son la misma persona en las dos, y solo queda desconectada al cerrar la última.
 - 📐 **Barras de Android**: en Android la página no se dibuja debajo de la barra de la hora ni la de los botones; si algún navegador igual la tapa sin avisar, la app deja el espacio (`fitSystemBars`).
 - 📋 Historial de balotas, pantalla completa, copiar código, QR, confeti, fanfarria.
 - ⚡ Rendimiento: gzip/Brotli, caché inmutable con versión (`?v=`), CSS inline, SVG favicon, qrcode en `requestIdleCallback`, ETag 304.
+- 🐢 **Internet lento**: la primera visita baja unos 110 KB. En la partida cada aparato recibe la sala entera una sola vez (`roomUpdate`) y después solo lo que cambió (`roomChange`): unos 0,2 KB por balota, sean 5 personas o 13 apostando. Una página vieja que siga abierta no pide los cambios (`auth.changes`) y la sigue recibiendo entera. Los mensajes no se comprimen a propósito: con iOS 15 se cae la conexión ([WebKit 228296](https://bugs.webkit.org/show_bug.cgi?id=228296)).
+- 🔊 **La voz se baja desde la sala de espera** (unos 760 KB), solo en el aparato que va a cantar, y queda guardada: otro día no se vuelve a bajar, aunque haya una versión nueva del juego.
 
 ---
 
 ## ❓ Preguntas frecuentes
 
-**La primera visita en línea tarda ~1 min** — Es el plan gratuito de Render despertando tras 15 min sin uso. Durante el juego no se duerme. Si quieres evitarlo: un ping periódico (p. ej. GitHub Actions o cron-job.org cada 10 min) consume casi las 750 h/mes de instancia.
+**La primera visita en línea tarda ~1 min** — Es el plan gratuito de Render despertando tras 15 min sin uso. Durante el juego no se duerme. Si ese navegador ya había entrado, la portada abre de una vez y avisa mientras tanto. Si quieres evitarlo: un ping periódico (p. ej. GitHub Actions o cron-job.org cada 10 min) consume casi las 750 h/mes de instancia.
 
 **La voz no suena en el móvil del cantor** — Toca una vez la pantalla (desbloquea el audio); en iPhone desactiva el modo silencio. Revisa también el botón del parlante: debe estar en *Voz*.
 
@@ -294,13 +297,13 @@ public/pozo.js            Las pantallas de jugar apostando (va dentro de app.min
 public/pozo-qr.js         Subir, ver y guardar el QR de Bre-B
 public/puesto.js          «¿Eres tú?»: volver al puesto de uno desde otro navegador
 public/tv.html, tv.css, tv.js  La TV: página aparte y liviana (+ tv.min.css, tv.min.js)
-public/comun/             Lo que comparten el celular y la TV: figuras.js (las formas de ganar; también lo usa el servidor), juego.js, foto-qr.js (busca el QR en la captura), voz.js, pantalla.js, dibujos.js
+public/comun/             Lo que comparten el celular y la TV: figuras.js (las formas de ganar; también lo usa el servidor), juego.js, estado.js (junta los cambios de la sala), foto-qr.js (busca el QR en la captura), voz.js, pantalla.js, dibujos.js
 public/fonts/              La letra de la app (Figtree, licencia libre OFL)
 public/audio/<voz>/       488 grabaciones por voz, 8 voces
 public/audio/despierta.mp4  Video sin sonido que mantiene la pantalla encendida sin HTTPS
 public/vendor/            socket.io.min.js · qrcode.min.js
 public/manifest.webmanifest, sw.js, icon-192.png, icon-512.png, favicon.svg, favicon.ico, apple-touch-icon.png
-scripts/build-br.js       Genera los .br (Brotli) al hacer npm run build
+scripts/build-br.js       Genera los .br (Brotli) y la versión de las grabaciones al hacer npm run build
 scripts/voces.py          Libreto y grabación de las voces (npm run voces)
 test/servidor.test.js     Pruebas de reglas y salas
 test/app.test.js          Pruebas de la página en un navegador simulado (jsdom)
@@ -312,6 +315,7 @@ test/pozo.test.js         Pruebas de las cuentas: que la plata siempre cuadre, y
 test/pozo-pantallas.test.js  Pruebas de jugar apostando en los celulares y la TV
 test/figuras.test.js      Pruebas de las formas de ganar
 test/puesto.test.js       Pruebas de que nadie salga repetido en la lista
+test/liviano.test.js      Pruebas de lo que pesa cada cosa y de abrir con el servidor dormido
 test/foto-qr.test.js      Pruebas de encontrar el QR dentro de una captura
 test/helpers.js           Utilidades de las pruebas
 render.yaml               Blueprint de Render
@@ -331,4 +335,4 @@ package.json              Versión, dependencias y scripts (start, build, test)
 
 `createRoom`, `joinRoom`, `checkSession`, `rejoinRoom`, `leaveRoom`, `setCards`, `setCardsPerPlayer`, `setGameMode`, `setVoice`, `startGame`, `drawBall`, `toggleAutoDraw`, `setAutoSpeed`, `markCell`, `claimBingo`, `resetGame`, `kickPlayer`, `chatSend`, `react`, `openScreen`, `screenVoice`, `attachScreen`, `detachScreens`
 Apostando: `setPot`, `setKeeper`, `potSent`, `potUnsent`, `potLlave`, `potQr`, `potQrBack`, `getPotQr`, `potConfirm`, `potCash`, `potRest`, `potClose`, `potPaid`, `potEnd`
-→ Emite: `roomUpdate`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`, `screenRoom`, `money`, `potCopy`, `potLlaves`.
+→ Emite: `roomUpdate`, `roomChange`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`, `screenRoom`, `money`, `potCopy`, `potLlaves`.

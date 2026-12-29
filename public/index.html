@@ -19,7 +19,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png?v=__V__" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png?v=__V__" />
   <link rel="manifest" href="manifest.webmanifest?v=__V__" />
-  <script>window.__BINGO_V__="__V__";</script>
+  <script>window.__BINGO_V__="__V__";window.__BINGO_VOZ__="__VOZ__";</script>
   <link rel="preload" href="fonts/figtree.woff2?v=__V__" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="style.min.css?v=__V__" />
 </head>
@@ -65,6 +65,10 @@
           <span class="logo-sub" aria-hidden="true">Familiar</span>
         </h1>
         <p id="homeLead" class="lead">Cada quien con su cartón, desde su celular.</p>
+        <div id="homeWake" class="home-wake hidden" role="status">
+          <div class="wait-balls" aria-hidden="true"><i></i><i></i><i></i></div>
+          <p id="homeWakeText"></p>
+        </div>
       </header>
 
       <div class="panel home-card">

@@ -215,7 +215,12 @@ function stopCurrentVoice() {
   }
 }
 
-export function fetchVoice(src) {
+// Dónde está cada grabación, con su versión: así queda guardada en el aparato y no se vuelve a bajar.
+const clipSrc = (key) => `audio/${key}?v=${window.__BINGO_VOZ__ || 0}`;
+const voiceSrc = (key) => clipSrc(`${voiceDir()}/${key}.mp3`);
+export const fetchBall = (num) => fetchVoice(voiceSrc(`ball-${num}`));
+
+function fetchVoice(src) {
   if (!voiceFiles.has(src)) {
     const file = fetch(src).then((res) => {
       if (!res.ok) throw new Error('audio ' + res.status);
@@ -279,7 +284,7 @@ function playVoiceViaElement(src, { onStart, onFail, onEnd }) {
 
 function playVoiceFile(key, opts = {}) {
   // 1) Web Audio (fiable en iPhone sin toques recientes) → 2) <audio> → 3) voz del sistema
-  const src = `audio/${voiceDir()}/${key}.mp3`;
+  const src = voiceSrc(key);
   playVoiceViaCtx(src, { ...opts, onFail: () => playVoiceViaElement(src, opts) });
 }
 
@@ -401,15 +406,36 @@ export function announceStart() {
 export async function prefetchVoice() {
   const dir = voiceDir();
   try {
-    const list = await (await fetch('audio/nombres.json')).json();
+    const list = await (await fetch(clipSrc('nombres.json'))).json();
     recorded.names = new Set(list.nombres);
     recorded.kin = new Set(list.parientes);
   } catch (e) { /* sin la lista, los nombres los dice el dispositivo */ }
+  if (!state.room) return; // salió mientras tanto
   const winners = state.room.players.map((p) => winnerClip(p.name)).filter(Boolean);
   const balls = Array.from({ length: 75 }, (_, i) => `ball-${i + 1}`);
-  for (const key of ['casi-1', 'casi-2', 'gana-bingo', 'gana-linea', 'gana-empate', ...winners, ...balls]) {
-    if (voiceDir() !== dir || !sings()) return;
-    try { await fetchVoice(`audio/${dir}/${key}.mp3`); } catch (e) { return; }
+  const files = ['intro', 'casi-1', 'casi-2', 'gana-bingo', 'gana-linea', 'gana-empate', ...winners, ...balls];
+  // De a tres: con mala señal lo que más demora no es bajar cada una, sino pedirla.
+  const next = async () => {
+    while (files.length && state.room && voiceDir() === dir && sings()) await fetchVoice(voiceSrc(files.shift()));
+  };
+  await Promise.all([next(), next(), next()]).catch(() => { /* se intenta otra vez al empezar */ });
+}
+
+// Donde se va a cantar, las grabaciones se bajan desde la sala de espera: al empezar ya están todas.
+// Se llama con cada novedad de la sala. Espera un momento, por si están escogiendo la voz.
+const WARM_MS = 2500;
+let warm = '';
+let warmTimer = null;
+export function warmVoice() {
+  const dir = sings() ? voiceDir() : '';
+  if (dir === warm) return;
+  warm = dir;
+  clearTimeout(warmTimer);
+  if (dir) {
+    warmTimer = setTimeout(() => {
+      if (state.room) prefetchVoice();
+      else warm = ''; // salió antes: en la próxima sala se intenta otra vez
+    }, WARM_MS);
   }
 }
 

@@ -41,8 +41,9 @@ async function until(what, check, ms = 5000) {
 }
 
 // --- Jugadores por Socket.IO (sin pantalla) ---
-async function client() {
-  const socket = connect(base, { forceNew: true, transports: ['websocket'], reconnection: false });
+// `auth: { changes: true }`: recibe solo lo que cambia en la sala, como la página.
+async function client({ auth } = {}) {
+  const socket = connect(base, { auth, forceNew: true, transports: ['websocket'], reconnection: false });
   sockets.push(socket);
   const c = { socket, winners: [], room: null };
   socket.on('roomUpdate', (d) => { c.room = d; });
@@ -102,8 +103,10 @@ const numsOf = (card, cells) => cells.map((i) => card.cells[i].num);
 function fakeAudio(w, { log, seconds }) {
   const get = w.fetch;
   w.fetch = (url, opt) => {
-    if (!/^audio\/.*mp3$/.test(url)) return get(url, opt);
-    const file = { name: String(url).split('/').pop().replace('.mp3', ''), slice: () => file };
+    const clip = /^audio\/(.*)\.mp3\?v=\w+$/.exec(url);
+    if (!clip) return get(url, opt);
+    w.downloaded = [...(w.downloaded || []), clip[1]];
+    const file = { name: clip[1].split('/').pop(), slice: () => file };
     return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(file) });
   };
   const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });

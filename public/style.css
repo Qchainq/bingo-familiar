@@ -211,6 +211,8 @@ h2 { font-size: 18px; font-weight: 800; line-height: 1.2; }
 .logo-balls .ball:nth-child(even) { transform: translateY(-3px) rotate(5deg); }
 .logo-sub { display: block; margin-top: 14px; font-size: 30px; font-weight: 900; color: var(--sun); line-height: 1; }
 .lead { margin-top: 8px; color: var(--dim); font-size: 16px; line-height: 1.4; }
+.home-wake { margin: 14px auto 0; max-width: 400px; color: var(--dim); font-size: 15px; line-height: 1.4; }
+.home-wake .wait-balls { margin: 0 0 9px; }
 
 .field { margin-bottom: 14px; }
 .field label { display: block; font-weight: 800; font-size: 15px; margin-bottom: 6px; }

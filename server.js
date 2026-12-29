@@ -3,6 +3,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { execFileSync } = require('child_process');
 const express = require('express');
 const compression = require('compression');
@@ -97,11 +98,20 @@ app.use((req, res, next) => {
   });
 });
 
+// Las grabaciones casi nunca cambian: llevan su propia versión, para que cada aparato las baje una sola
+// vez aunque se publique otra del juego. La calcula scripts/build-br.js.
+function voiceVersion() {
+  try { return fs.readFileSync(path.join(PUBLIC_DIR, 'audio/version.txt'), 'utf8').trim(); } catch (e) { return assetVersion(); }
+}
+
 // Las dos páginas, la del juego ("/") y la de la TV ("/tv"), se sirven con la versión actual
 // incrustada en las URLs de sus recursos. El CSS va incrustado en el HTML para ahorrar la
-// petición que bloquea el pintado.
-const sendPage = (page, cssFile) => (req, res) => {
-  try {
+// petición que bloquea el pintado. Se arman (y se comprimen al máximo) una vez por versión.
+const built = new Map();
+function buildPage(page, cssFile, android) {
+  const version = assetVersion();
+  const key = `${page} ${android}`;
+  if (built.get(key)?.version !== version) {
     let raw = fs.readFileSync(path.join(PUBLIC_DIR, page), 'utf8');
     try {
       const css = fs.readFileSync(path.join(PUBLIC_DIR, cssFile), 'utf8');
@@ -109,12 +119,23 @@ const sendPage = (page, cssFile) => (req, res) => {
     } catch (e) { /* si no hay CSS, queda el <link> */ }
     // "viewport-fit=cover" es para el notch del iPhone. En Android haría que la página pasara por
     // debajo de la barra de la hora y la de los botones, y hay navegadores que no avisan cuánto tapan.
-    if (/Android/i.test(req.get('user-agent') || '')) raw = raw.replace(', viewport-fit=cover', '');
+    if (android) raw = raw.replace(', viewport-fit=cover', '');
+    const html = raw.replace(/__V__/g, version).replace(/__VOZ__/g, voiceVersion());
+    built.set(key, { version, html, br: zlib.brotliCompressSync(html) });
+  }
+  return built.get(key);
+}
+const sendPage = (page, cssFile) => (req, res) => {
+  try {
+    const { version, html, br } = buildPage(page, cssFile, /Android/i.test(req.get('user-agent') || ''));
+    const small = /\bbr\b/.test(req.get('accept-encoding') || '');
     res.vary('User-Agent');
-    const html = raw.replace(/__V__/g, assetVersion());
+    res.vary('Accept-Encoding');
+    if (small) res.setHeader('Content-Encoding', 'br');
+    res.setHeader('X-Bingo', version); // sw.js: así sabe que contestó el bingo y no la página de espera de Render
     // no-cache + ETag: el navegador revalida y recibe 304 si no cambió (recargas rápidas).
     res.setHeader('Cache-Control', 'no-cache');
-    res.type('html').send(html);
+    res.type('html').send(small ? br : html);
   } catch (e) {
     res.status(500).send('Error al cargar el juego');
   }
@@ -444,9 +465,33 @@ function roomState(room) {
   };
 }
 
+// A cada aparato la sala le llega entera una sola vez; después, solo lo que cambió (comun/estado.js).
+// Con 13 personas apostando, eran 5,6 KB por balota en cada celular. Comprimir los mensajes daría algo
+// parecido, pero a los iPhone con iOS 15 se les cae la conexión: https://bugs.webkit.org/show_bug.cgi?id=228296
+// `rev` cuenta las novedades: a quien se haya perdido una (estaba en otra sala, acaba de entrar) le va entera.
+function sendRoom(room) {
+  const now = roomState(room);
+  const { rev, parts: before } = room.sent || { rev: 0, parts: {} };
+  const parts = {};
+  const changed = { id: room.id };
+  for (const [key, value] of Object.entries(now)) {
+    parts[key] = JSON.stringify(value);
+    if (parts[key] !== before[key]) changed[key] = value;
+  }
+  room.sent = { rev: rev + 1, parts };
+  for (const id of io.sockets.adapter.rooms.get(room.id) || []) {
+    const s = io.sockets.sockets.get(id);
+    if (!s) continue;
+    const { seen } = s.data;
+    if (s.handshake.auth?.changes && seen?.room === room && seen.rev === rev) s.emit('roomChange', changed);
+    else s.emit('roomUpdate', now);
+    s.data.seen = { room, rev: rev + 1 };
+  }
+}
+
 function emitRoom(room) {
   sweep(room);
-  io.to(room.id).emit('roomUpdate', roomState(room));
+  sendRoom(room);
   reviewClaims(room);
   saveCopy(room);
 }
@@ -1033,10 +1078,9 @@ io.on('connection', (socket) => {
     if (!player.spectator) resumeAutoDraw(room);
 
     // Enviar estado actual y sus cartones/marcas tal como estaban.
-    socket.emit('roomUpdate', roomState(room));
+    emitRoom(room);
     sendYourCards(room, player);
     socket.emit('chatLog', room.chat || []);
-    emitRoom(room);
     greetWithPot(room, socket);
     if (late) announceLate(room, player);
     cb?.({

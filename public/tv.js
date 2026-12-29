@@ -6,14 +6,15 @@ import {
   baseUrl, esc, letterFor, modeOf, patternSvg, pesos,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
+import { followRoom } from './comun/estado.js';
 import { keepAwakeWhile, requestWakeLock } from './comun/pantalla.js';
 import {
-  announceAlmost, announceBall, announceStart, announceWin, audioCtx, chime, fanfare, fetchVoice,
-  hush, prefetchVoice, setupVoice, singing, sings, voiceDir, wakeAudio,
+  announceAlmost, announceBall, announceStart, announceWin, audioCtx, chime, fanfare, fetchBall,
+  hush, prefetchVoice, setupVoice, singing, sings, wakeAudio, warmVoice,
 } from './comun/voz.js';
 
 const $ = (id) => document.getElementById(id);
-const socket = io({ transports: ['websocket', 'polling'], tryAllTransports: true, autoConnect: false });
+const socket = io({ transports: ['websocket', 'polling'], tryAllTransports: true, autoConnect: false, auth: { changes: true } });
 
 const state = {
   room: null, // último estado de la sala
@@ -135,10 +136,11 @@ function catchUp(r) {
   if (r.ballSeq > 0 && sings()) prefetchVoice();
 }
 
-socket.on('roomUpdate', (r) => {
+followRoom(socket, (r) => {
   const other = !state.room || state.room.id !== r.id;
   state.room = r;
   if (state.fresh || other) catchUp(r);
+  warmVoice();
   if (r.state === 'lobby') {
     stopSpin();
     Object.assign(state, { lastBallSeq: 0, revealedSeq: 0, announcedStart: false, win: null });
@@ -161,7 +163,7 @@ socket.on('ballDrawn', (data) => {
   state.win = null; // sigue el juego
   render();
   singing.until = data.nextIn ? Date.now() + data.nextIn + SPIN_MS : 0;
-  if (sings()) fetchVoice(`audio/${voiceDir()}/ball-${data.ball.num}.mp3`).catch(() => { /* se intenta al cantarla */ });
+  if (sings()) fetchBall(data.ball.num).catch(() => { /* se intenta al cantarla */ });
   spin(data.ball, data.ballSeq);
 });
 
