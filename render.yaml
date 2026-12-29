@@ -8,3 +8,6 @@ services:
     buildCommand: npm install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /healthz
+    envVars:
+      - key: BINGO_CLAVE # cierra la copia de las cuentas que guardan los celulares al jugar apostando
+        generateValue: true

@@ -84,7 +84,7 @@ body { font-family: Figtree, system-ui, -apple-system, "Segoe UI", Roboto, sans-
 .fam.muchos { grid-template-columns: repeat(7, 1fr); grid-gap: 1.2rem .4rem; }
 .fam.muchos .avatar { width: 4.6rem; height: 4.6rem; font-size: 2.2rem; }
 .fam.muchos b { font-size: 1.5rem; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.fam.muchos small { display: none; } .fam.muchos .wait small { display: block; }
+.fam.muchos small { display: none; } .fam.muchos .wait small, .fam.muchos .con small { display: block; }
 .fam b { display: block; margin-top: .9rem; font-size: 1.8rem; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
 .fam small { display: block; font-size: 1.5rem; font-weight: 600; color: #8fe3bf; }
 .fam .wait small { color: var(--sun); }
@@ -181,6 +181,12 @@ body { font-family: Figtree, system-ui, -apple-system, "Segoe UI", Roboto, sans-
 .win h1 { margin-top: 2.6rem; font-size: 8.6rem; line-height: 1; font-weight: 900; letter-spacing: -.01em; }
 .win h1.enorme { font-size: 3.8rem; line-height: 1.12; } .win h1.largo { font-size: 6.6rem; } .win h1.muy-largo { font-size: 5rem; line-height: 1.08; }
 .enorme ~ .rank { display: none; }
+/* Apostando: lo que se lleva */
+.plata { color: var(--sun); margin-left: .25em; }
+.more { display: none; margin-top: 1.4rem; font-size: 7.4rem; font-weight: 900; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.more small { margin-left: 1rem; font-size: 2.4rem; font-weight: 800; }
+.paid .more { display: block; } .paid .win .logo { display: none; } .paid .win h1 { margin-top: 0; }
+.paid .enorme ~ .more { font-size: 5rem; }
 .win .how { margin-top: 1.6rem; font-size: 2.4rem; font-weight: 700; }
 .rank { list-style: none; display: flex; margin-top: 3.4rem; }
 .rank li { display: flex; align-items: center; margin-right: 2.6rem; font-size: 2.2rem; font-weight: 800; }

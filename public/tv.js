@@ -3,7 +3,7 @@
 // TV son viejos: aquí nada de funciones más nuevas (flatMap, Object.fromEntries, matchAll…).
 import {
   AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS_CLIENT, SPIN_MS,
-  baseUrl, esc, letterFor, modeOf, patternSvg,
+  baseUrl, esc, letterFor, modeOf, patternSvg, pesos,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
 import { keepAwakeWhile, requestWakeLock } from './comun/pantalla.js';
@@ -249,6 +249,13 @@ const faceHtml = (r, p, cup = true) => {
     + `${cup && p.wins ? `<i class="cup">${draw('🏆')}${p.wins}</i>` : ''}</span>`;
 };
 const hostOf = (r) => r.players.find((p) => p.isHost);
+// Apostando: la cuenta de alguien, y si le alcanza para la próxima ronda.
+const moneyOf = (r, pid) => (r.pot ? r.pot.people.find((x) => x.pid === pid) : null);
+const payNote = (r, p, x) => {
+  if (r.pot.closing) return ['con', pesos(x.balance + x.sent)];
+  if (x.resting) return ['', 'Descansa'];
+  return x.balance >= r.pot.price * (r.cardsPerPlayer || p.cardCount || 1) ? ['', pesos(x.balance)] : ['wait', 'Falta su plata'];
+};
 const patternOf = (r, goal) => patternSvg(MODES.find((m) => m.id === goal) || modeOf(r));
 
 // --- Sala de espera ---
@@ -270,13 +277,16 @@ function renderLobby(r) {
   $('fam').className = `fam${all.length > 14 ? ' muchos lleno' : all.length > 10 ? ' muchos' : ''}`;
   setHtml('fam', all.slice(0, extra ? LOBBY_MAX - 1 : LOBBY_MAX).map((p) => {
     seen[p.pid] = true;
+    const money = r.pot && (r.pot.on || r.pot.closing) && !p.directOnly && moneyOf(r, p.pid);
     const [cls, note] = !p.online ? ['off', 'Sin conexión']
-      : p.directOnly ? ['', 'Dirige'] : p.cardCount ? ['', plural(p.cardCount, 'cartón', 'cartones')] : ['wait', 'Eligiendo…'];
+      : money ? payNote(r, p, money) : p.directOnly ? ['', 'Dirige'] : p.cardCount ? ['', plural(p.cardCount, 'cartón', 'cartones')] : ['wait', 'Eligiendo…'];
     return `<li data-pid="${esc(p.pid)}" class="${cls}${before[p.pid] ? '' : ' in'}">${faceHtml(r, p)}<b>${esc(p.name)}</b><small>${note}</small></li>`;
   }).join('') + (extra ? `<li><span class="avatar mas">+${extra}</span><b>más</b></li>` : ''));
   const host = hostOf(r);
+  const closing = r.pot && r.pot.closing;
+  const bet = r.pot && r.pot.on ? `Cada cartón vale ${pesos(r.pot.price)}. ` : '';
   setHtml('foot', all.length
-    ? `${patternSvg(modeOf(r))}<div>Se juega: ${modeOf(r).name}<em>${host ? `${esc(host.name)} dirige y comienza el juego desde su celular.` : ''}</em></div>`
+    ? `${patternSvg(modeOf(r))}<div>${closing ? 'Cuentas claras' : `Se juega: ${modeOf(r).name}`}<em>${closing ? 'Cada quien ve en su celular cuánto le toca.' : host ? `${bet}${esc(host.name)} ${bet ? 'comienza' : 'dirige y comienza el juego'} desde su celular.` : bet}</em></div>`
     : `<div>¿Ya tienen una sala en el celular?<em>Quien dirige toca «Mostrar en una TV» y escribe ${r.id}.</em></div>`);
 }
 
@@ -335,11 +345,12 @@ function renderGoal(r) {
   if (names.length > 2 || hot.length > 36) hot = `¡A ${names.length} les falta 1!`;
   const won = r.winners[goals[0]];
   const wonText = goals.length > 1 && won && `La ${GOAL_LABEL[goals[0]].toLowerCase()} la ${won.names.length > 1 ? 'ganaron' : 'ganó'} ${won.name}.`;
-  setText('g1', hot ? `Se juega: ${label}`
+  const prize = r.pot && r.pot.round && r.pot.round.prizes ? r.pot.round.prizes[goal] : 0; // apostando, cuánto se lleva
+  setText('g1', hot ? `Se juega: ${label}${prize ? ` por ${pesos(prize)}` : ''}`
     : wonText ? `${wonText.length > 34 ? 'La línea ya tiene ganador.' : wonText} Ahora se juega:`
       : goals.length > 1 ? 'Primero se juega:' : 'Se juega:');
-  setText('g2', hot || label);
-  $('g2').className = hot.length > 29 ? 'chico' : hot.length > 22 ? 'medio' : '';
+  setHtml('g2', hot ? esc(hot) : `${label}${prize ? ` <span class="plata">${pesos(prize)}</span>` : ''}`);
+  $('g2').className = hot.length > 29 ? 'chico' : hot.length > 22 || (prize && !hot) ? 'medio' : '';
   $('game').classList.toggle('hot', !!hot);
   setHtml('pat', patternOf(r, goal));
 }
@@ -363,6 +374,11 @@ function renderWin(r) {
   const who = `${tie ? '¡Ganaron' : '¡Ganó'} ${prize.name}!`;
   setText('who', who);
   $('who').className = who.length > 45 ? 'enorme' : who.length > 24 ? 'muy-largo' : who.length > 15 ? 'largo' : '';
+  // Apostando: cuánto se lleva. Es lo más importante, y toma el sitio de las balotas de adorno.
+  const round = r.pot && r.pot.round;
+  const paid = round && round.paid[goal] ? Math.floor(round.prizes[goal] / Object.keys(round.paid[goal]).length) : 0;
+  $('s4').classList.toggle('paid', !!paid);
+  setHtml('more', paid ? `+${pesos(paid)}${tie ? '<small>cada uno</small>' : ''}` : '');
   // Con qué número lo completó: el último que salió de los de su jugada.
   const hitOf = (card) => {
     const nums = card.cells.map((i) => card.nums[i]);
@@ -385,8 +401,10 @@ function renderWin(r) {
 
   const board = r.players.filter((p) => p.wins).sort((a, b) => b.wins - a.wins);
   const prizes = board.reduce((n, p) => n + p.wins, 0);
-  setHtml('rank', prizes < 2 ? '' : board.slice(0, 3).map((p) =>
-    `<li data-pid="${esc(p.pid)}">${faceHtml(r, p, false)}<div><b>${esc(p.name)}</b><small>${plural(p.wins, 'premio', 'premios')}</small></div></li>`).join(''));
+  setHtml('rank', prizes < 2 && !paid ? '' : board.slice(0, 3).map((p) => {
+    const money = paid && moneyOf(r, p.pid);
+    return `<li data-pid="${esc(p.pid)}">${faceHtml(r, p, false)}<div><b>${esc(p.name)}</b><small>${money ? `Saldo ${pesos(money.balance)}` : plural(p.wins, 'premio', 'premios')}</small></div></li>`;
+  }).join(''));
   const following = currentGoal(r);
   const host = hostOf(r);
   setText('next', following ? `Ya sigue el otro premio: ${GOAL_LABEL[following]}.` : host ? `${host.name} empieza la otra ronda desde su celular.` : '');

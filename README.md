@@ -81,7 +81,7 @@ npm test         # compila y corre las pruebas automáticas
    - **Con 2 cartones** en el celular se ven los dos. **Con 3 o 4** se ve uno en grande y todos en miniatura arriba: la miniatura se ilumina si a ese cartón le falta marcar un número, y se toca para cambiar (nunca cambia sola al salir una balota). **"Ver todos"** los pone juntos, y se recuerda en ese celular.
    - Arriba dice cuánto falta para el premio (*"Línea: te faltan 2"*). Cuando falta uno, avisa cuál (*"¡Solo te falta el 33!"*), lo señala en el cartón y a los demás les sale *"🔥 ¡A Ana le falta 1!"*.
 8. **¡Premio!** — Se detecta solo al marcar: tarjeta con el premio, el ganador y **su cartón, con los números con los que ganó**, para que todos lo revisen; fanfarria, confeti y la voz. A quien gana le dice **¡Ganaste!** y a los demás, quién ganó. La tarjeta se quita sola con la siguiente balota y se vuelve a abrir tocando el nombre del ganador, arriba del cartón. Los premios se suman en un **marcador** (🏆) que sigue en la sala de una ronda a otra.
-9. **Otra ronda** — Un toque en *"Otra ronda"* y empieza de una vez, con los mismos cartones. *"Cartones nuevos"* reparte otros números, la misma cantidad que llevaba cada quien. Para cambiar el modo, la voz o cuántos cartones: *"Opciones" → "Volver a la sala"*. A mitad de partida está en el botón de ajustes, *"Nueva ronda"*.
+9. **Otra ronda** — Un toque en *"Otra ronda"* y empieza de una vez, con los mismos cartones. *"Cartones nuevos"* reparte otros números, la misma cantidad que llevaba cada quien. Para cambiar el modo, la voz, la apuesta o cuántos cartones: *"Opciones" → "Volver a la sala"*. A mitad de partida está en el botón de ajustes, *"Nueva ronda"*.
 
 ### 📺 En la TV
 
@@ -107,6 +107,31 @@ Quien llega tarde **juega de una vez**: recibe tantos cartones como los demás, 
 - Si la ronda ya se ganó o ya no quedan balotas, mira y juega en la siguiente.
 
 El código y el QR están en el botón de compartir, arriba, durante toda la partida.
+
+### 💰 Jugar apostando (opcional)
+
+De entrada se juega **sin apostar**, como siempre. En la sala, el cantor puede marcar **Apostando** y se abren las opciones: cuánto vale cada cartón, con cuánto entra cada quien, cómo se reparte el pozo entre la línea y el cartón lleno, y **quién guarda la plata**.
+
+**La app no mueve plata: lleva las cuentas.** Nequi no deja que una página cobre y pague sola entre personas, así que una persona de la familia guarda la plata:
+
+1. **Cada quien le pasa su plata por Nequi** a quien la guarda (la app muestra el número, con un botón para copiarlo) y toca **Ya los pasé**. También se puede dar en efectivo.
+2. **Quien la guarda confirma** con **Me llegó** cuando la ve en su Nequi. Desde ahí esa persona tiene **saldo**.
+3. **Cada ronda se paga sola:** al comenzar, a cada quien se le descuenta lo de sus cartones, y a quien gana se le suma el premio. Con una sola transferencia se juegan varias rondas.
+4. **Al final, *Cerrar las cuentas*** dice cuánto pasarle a cada quien, con su Nequi para copiar. *Mandar el resumen al grupo* lo comparte, sin números de teléfono.
+
+Las tres reglas:
+
+- **Sin plata confirmada, no se juega esa ronda:** se mira. En cuanto quien guarda la plata confirma, se puede pagar y entrar, aunque ya vaya empezada.
+- **Si hay empate, el premio se reparte** en partes iguales.
+- **Si la ronda no termina** (el cantor empieza otra o vuelve a la sala), **a todos se les devuelve lo que pusieron**, y no cuenta el premio que ya se hubiera ganado en ella.
+
+Además:
+
+- Todos ven la plata de todos. El **Nequi de cada quien solo lo ve quien guarda la plata**; el de esa persona lo ven todos, para poder pasarle.
+- *No juego la próxima ronda* sirve para descansar una sin perder el saldo.
+- La TV muestra cuánto vale cada premio, cuánto se lleva quien gana y los saldos.
+- **Las cuentas se guardan en los celulares**: cada uno tiene una copia cerrada con la clave del servidor, que nadie puede cambiar. Si el servidor se reinicia, el primero que vuelve recupera la sala con el saldo de todos, y la ronda que iba se devuelve. La copia sirve por 3 días.
+- En la nube hay que poner una vez esa clave: ver [Despliegue](#-despliegue-render). Si falta, quien guarda la plata ve un aviso.
 
 ### Empates
 
@@ -186,7 +211,7 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - ✕ **Quitar jugadores** desde el lobby (solo el cantor; pide confirmación).
 - 🔁 **Reconexión**: si el móvil se bloquea y vuelve, se reincorpora con sus cartones y marcas. Si se cayeron todos (p. ej. la Wi‑Fi), al volver alguien las balotas siguen saliendo solas.
 - 👑 **Cantor**: si se desconecta se le esperan 20 segundos (recargar la página no le quita el mando); si no vuelve, el rol pasa temporalmente a otro; **cuando el creador vuelve, recupera el rol**. Si el creador sale con 🚪, el rol queda para el nuevo cantor.
-- ⏳ **Si la sala se pierde** (p. ej. reinicio de Render), la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
+- ⏳ **Si la sala se pierde** (p. ej. reinicio de Render) y se jugaba sin apostar, la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
 - ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = pausa / automático · `Esc` = cerrar modales/chat.
 - 📱 **PWA**: `manifest.webmanifest` + iconos 192/512 + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
 - 🎨 **Sus colores en cualquier celular**: la página declara que sirve en claro y en oscuro (`color-scheme`), para que el modo oscuro de Android no la recoloree. Si aun así Samsung Internet la oscurece, en sus ajustes, en *Labs*, está la opción de usar el tema oscuro del propio sitio (*Use website dark theme*).
@@ -232,15 +257,18 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - URL: **https://bingo-familiar-co.onrender.com** (el nombre `bingo-familiar` ya estaba tomado por otro proyecto).
 - Tras un `git push`: **Manual Deploy → Deploy latest commit** (no hay auto‑deploy porque el repo se conectó como público).
 - Límites del plan gratis: 750 h de instancia/mes, 512 MB RAM, 0.1 CPU, se duerme a los 15 min sin tráfico, **el sistema de archivos es efímero** y Render puede reiniciar el servicio cuando quiera.
-- **Las salas viven en memoria**: si Render reinicia en mitad de una partida, se pierde (la app lo avisa). No hay base de datos.
+- **Las salas viven en memoria**: si Render reinicia en mitad de una partida, se pierde (la app lo avisa). No hay base de datos. Apostando, la sala se recupera desde los celulares.
+- **Clave para jugar apostando** (una sola vez): en Render, *bingo-familiar-co → Environment*, agrega la variable **`BINGO_CLAVE`** con un texto largo cualquiera y guarda. No hay que recordarla ni compartirla; si se cambia, las copias que haya en los celulares dejan de servir. En la Mac se crea sola, en el archivo `.clave` (no se sube a GitHub).
 
 ## 📁 Estructura
 
 ```
 server.js                 Servidor Express + Socket.IO (salas, cartones, bolas, premios, chat)
+pozo.js                   Las cuentas de jugar apostando y la copia cerrada que guardan los celulares
 public/index.html         Interfaz (HTML; el CSS se incrusta al servirla)
 public/style.css          Estilos (+ style.min.css)
 public/app.js             Lógica del cliente (+ app.min.js)
+public/pozo.js            Las pantallas de jugar apostando (va dentro de app.min.js)
 public/tv.html, tv.css, tv.js  La TV: página aparte y liviana (+ tv.min.css, tv.min.js)
 public/comun/             Lo que comparten el celular y la TV: juego.js (modos y reglas), voz.js, pantalla.js, dibujos.js
 public/fonts/              La letra de la app (Figtree, licencia libre OFL)
@@ -256,6 +284,8 @@ test/celular.test.js      Pruebas de cartones grandes, cuánto falta, reacciones
 test/voz.test.js          Pruebas de las grabaciones y de cuándo suena cada frase
 test/entrar-tarde.test.js  Pruebas de entrar con la partida empezada
 test/tv.test.js           Pruebas de la TV: servidor, pantalla y celular conectado
+test/pozo.test.js         Pruebas de las cuentas: que la plata siempre cuadre, y recuperar la sala
+test/pozo-pantallas.test.js  Pruebas de jugar apostando en los celulares y la TV
 test/helpers.js           Utilidades de las pruebas
 render.yaml               Blueprint de Render
 package.json              Versión, dependencias y scripts (start, build, test)
@@ -273,4 +303,5 @@ package.json              Versión, dependencias y scripts (start, build, test)
 ### API de eventos (Socket.IO, resumen)
 
 `createRoom`, `joinRoom`, `checkSession`, `rejoinRoom`, `leaveRoom`, `setCards`, `setCardsPerPlayer`, `setGameMode`, `setVoice`, `startGame`, `drawBall`, `toggleAutoDraw`, `setAutoSpeed`, `markCell`, `claimBingo`, `resetGame`, `kickPlayer`, `chatSend`, `react`, `openScreen`, `screenVoice`, `attachScreen`, `detachScreens`
-→ Emite: `roomUpdate`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`, `screenRoom`.
+Apostando: `setPot`, `setKeeper`, `potSent`, `potUnsent`, `potPhone`, `potConfirm`, `potCash`, `potRest`, `potClose`, `potPaid`, `potEnd`
+→ Emite: `roomUpdate`, `yourCards`, `ballDrawn`, `winner`, `winHighlight`, `almost`, `reaction`, `chatLog`, `chatMessage`, `youWereRemoved`, `screenRoom`, `money`, `potCopy`, `potPhones`.

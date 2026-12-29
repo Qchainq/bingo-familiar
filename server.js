@@ -7,6 +7,7 @@ const { execFileSync } = require('child_process');
 const express = require('express');
 const compression = require('compression');
 const { Server } = require('socket.io');
+const pozo = require('./pozo.js');
 
 const app = express();
 const server = http.createServer(app);
@@ -295,14 +296,16 @@ const rooms = new Map();
 //   winners: { objetivo: { ballSeq, players: [{ pid, name, nums, cells }] } }, autoDraw, autoTimer,
 //   autoHeld (se detuvo porque no quedó nadie conectado), hostTimer, cleanupTimer,
 //   screens: Map(clave -> { id, online, voice }) (las TV: muestran la sala, pero no juegan),
-//   left: [player] (quienes se fueron en esta ronda, por si vuelven)
+//   left: [player] (quienes se fueron en esta ronda, por si vuelven),
+//   pot: null o las cuentas de cuando se juega apostando (ver pozo.js)
 // }
-// player = { key, id (socket actual o null), name, device, online, cards, marked }
+// player = { key, id (socket actual o null), name, device, online, cards, marked,
+//   sitOut (mira esta ronda porque no la pagó), resting (pidió no jugar la próxima) }
 
 // Sala nueva. La que abre una TV nace sin nadie: la dirige el primero que entre.
-function newRoom(prefs) {
+function newRoom(prefs, id = makeRoomId()) {
   const room = {
-    id: makeRoomId(),
+    id,
     hostKey: null,
     ownerKey: null, // creador de la sala: recupera el rol de cantor si vuelve
     players: new Map(),
@@ -310,6 +313,7 @@ function newRoom(prefs) {
     autoTimer: null,
     hostTimer: null,
     cleanupTimer: null,
+    pot: null,
   };
   resetRoom(room, prefs);
   rooms.set(room.id, room);
@@ -323,6 +327,8 @@ function resetRoom(room, prefs) {
   room.players.clear();
   Object.assign(room, {
     hostKey: null, ownerKey: null, hostTimer: null, gameMode: 'linea-completa', autoSpeed: 'normal', restarting: false, chat: [],
+    pot: null, copy: null, recovered: null, // las cuentas no se pierden: cada celular tiene su copia
+    run: makeKey(), // para reconocer las copias que salieron de aquí mismo
   });
   usePrefs(room, prefs);
   clearRound(room);
@@ -334,9 +340,15 @@ function usePrefs(room, prefs) {
   room.cardsPerPlayer = [1, 2, 3, 4].includes(prefs?.cards) ? prefs.cards : 0;
 }
 
-// Sin ronda: a la sala de espera.
+// Sin ronda: a la sala de espera. Si se jugaba con plata y faltó algún ganador, se devuelve.
 function clearRound(room) {
   stopAutoDraw(room);
+  const back = room.pot && pozo.endRound(room.pot);
+  if (back) for (const [pid, amount] of Object.entries(back)) tellMoney(room, pid, { type: 'refund', amount });
+  for (const p of room.players.values()) {
+    if (p.sitOut && p.cards.length) p.spectator = false;
+    p.sitOut = false;
+  }
   Object.assign(room, {
     state: 'lobby', calledNumbers: [], remainingBalls: [], currentBall: null, ballSeq: 0, winners: {},
     lastDrawAt: 0, roundStartedAt: 0, roundEndedAt: 0, left: [],
@@ -351,7 +363,7 @@ function closeRoom(room) {
 }
 
 function newPlayer(socket, name, extra) {
-  return { key: makeKey(), pid: makeKey(), id: socket.id, name, directOnly: false, spectator: false, online: true, cards: [], marked: [], ...extra };
+  return { key: makeKey(), pid: makeKey(), id: socket.id, name, directOnly: false, spectator: false, sitOut: false, resting: false, online: true, cards: [], marked: [], ...extra };
 }
 
 const screensOn = (room) => [...room.screens.values()].filter((s) => s.online);
@@ -410,11 +422,178 @@ function roomState(room) {
       keptCards: !!p.keptCards, // siguen siendo los de la ronda anterior
       online: p.online !== false,
     })),
+    pot: potState(room), // null: aquí nunca se ha jugado apostando
   };
 }
 
 function emitRoom(room) {
   io.to(room.id).emit('roomUpdate', roomState(room));
+  saveCopy(room);
+}
+
+// ---------------------------------------------------------------------------
+// Jugar apostando: las cuentas de la sala (pozo.js)
+// ---------------------------------------------------------------------------
+const playerByPid = (room, pid) => [...room.players.values()].find((p) => p.pid === pid);
+const keeperOf = (room) => playerByPid(room, room.pot.keeper);
+// Lo que le cuesta una ronda a cada quien.
+const roundCost = (room, player) => room.pot.price * player.cards.length;
+const paysRound = (room, p) => p.online && !p.directOnly && !p.resting && p.cards.length > 0
+  && pozo.balanceOf(room.pot, p.pid) >= roundCost(room, p);
+
+// Lo que ve toda la sala. Los Nequi de cada quien no van aquí: solo los recibe quien guarda la plata.
+function potState(room) {
+  const { pot } = room;
+  if (!pot) return null;
+  for (const p of room.players.values()) if (!p.directOnly || p.pid === pot.keeper) pozo.accountOf(pot, p).name = p.name;
+  for (const acc of pot.accounts.values()) { // se fue sin haber puesto nada
+    if (!pozo.hasMoves(acc) && acc.pid !== pot.keeper && !playerByPid(room, acc.pid)) pot.accounts.delete(acc.pid);
+  }
+  const { round } = pot;
+  return {
+    on: pot.on,
+    price: pot.price,
+    buyIn: pot.buyIn,
+    first: pot.first,
+    keeper: pot.keeper,
+    phone: pot.accounts.get(pot.keeper)?.phone || '',
+    rounds: pot.rounds,
+    closing: pot.closing,
+    held: pozo.held(pot),
+    safe: potSecret.safe, // las cuentas sobreviven a un reinicio del servidor
+    round: round && { total: pozo.sum(round.stakes), prizes: round.prizes, paid: round.paid },
+    people: [...pot.accounts.values()].map((a) => {
+      const p = playerByPid(room, a.pid);
+      return {
+        pid: a.pid, name: a.name, balance: a.balance, pending: a.pending, put: a.put, took: a.took, sent: a.sent,
+        stake: round?.stakes[a.pid] || 0, hasPhone: !!a.phone, here: !!p, plays: !p?.directOnly, resting: !!p?.resting,
+      };
+    }),
+  };
+}
+
+// Avisos de plata: solo le llegan a esa persona.
+function tellMoney(room, pid, data) {
+  const p = playerByPid(room, pid);
+  if (p) io.to(tabsOf(p.key)).emit('money', data);
+}
+
+// Paga la ronda todo el que puede; los demás la miran.
+function chargeRound(room) {
+  const { pot } = room;
+  if (!pot?.on) return;
+  pozo.openRound(pot, MODE_GOALS[room.gameMode]);
+  for (const p of room.players.values()) {
+    if (p.directOnly) continue;
+    const pays = paysRound(room, p);
+    p.spectator = !pays;
+    p.sitOut = !pays;
+    if (pays) pozo.stake(pot, p.pid, roundCost(room, p));
+    p.resting = false; // descansaba solo esta
+  }
+}
+
+// --- La copia de las cuentas que guarda cada celular ---
+// Sale cada vez que cambia algo de plata (no en cada balota). Con ella, si el servidor se reinicia
+// o la sala se borra por estar vacía, el primero que vuelve la recupera con los saldos de todos.
+const potSecret = pozo.loadSecret(__dirname);
+const sealer = pozo.makeSealer(potSecret.secret);
+const COPY_DAYS = 3;
+const closedPots = new Set(); // cuentas ya pagadas: una copia vieja no las revive
+
+function potSnapshot(room) {
+  const { pot } = room;
+  return {
+    id: pot.id,
+    room: room.id,
+    run: room.run,
+    game: { gameMode: room.gameMode, autoSpeed: room.autoSpeed, voice: room.voice, cardsPerPlayer: room.cardsPerPlayer, hostKey: room.hostKey, ownerKey: room.ownerKey },
+    screens: [...room.screens.keys()],
+    players: [...room.players.values()].map((p) => ({
+      key: p.key, pid: p.pid, name: p.name, device: p.device, directOnly: p.directOnly, wins: p.wins || 0, resting: p.resting, count: p.cards.length,
+    })),
+    pot: { ...pot, accounts: [...pot.accounts.values()] },
+  };
+}
+const worthKeeping = (room) => !!room.pot && (room.pot.on || pozo.held(room.pot) > 0);
+
+function saveCopy(room) {
+  if (!worthKeeping(room)) {
+    if (room.copy) sendCopy(room, io.to(room.id), null);
+    room.copy = null;
+    return;
+  }
+  const data = potSnapshot(room);
+  const same = JSON.stringify(data);
+  if (room.copy?.same === same) return;
+  const ver = (room.copy?.ver || 0) + 1;
+  room.copy = { same, ver, text: sealer.seal({ ...data, ver, at: Date.now() }) };
+  for (const p of room.players.values()) sendCopy(room, io.to(tabsOf(p.key)), room.copy.text);
+  sendPhones(room);
+}
+const sendCopy = (room, to, copy) => to.emit('potCopy', { roomId: room.id, copy });
+function sendPhones(room) {
+  const keeper = room.pot && keeperOf(room);
+  if (!keeper) return;
+  io.to(tabsOf(keeper.key)).emit('potPhones', Object.fromEntries([...room.pot.accounts.values()].filter((a) => a.phone).map((a) => [a.pid, a.phone])));
+}
+// Quien entra o vuelve recibe la copia que haya, aunque no haya cambiado nada.
+function greetWithPot(room, socket) {
+  if (room.copy) sendCopy(room, socket, room.copy.text);
+  sendPhones(room);
+}
+
+// Lo que tiene cada quien, para saber si se ha movido plata desde que se recuperó la sala.
+const moneyNow = (pot) => JSON.stringify([pot.id, pot.rounds, [...pot.accounts.values()].filter(pozo.hasMoves).map((a) => [a.pid, a.put, a.took, a.balance, a.pending, a.sent])]);
+
+// La sala con ese código, recuperándola de la copia si ya no está. Si llega una copia más nueva que
+// la que se usó y todavía no se ha movido plata, vale la más nueva.
+function findRoom(roomId, copyText) {
+  const room = rooms.get(roomId);
+  const fresh = room && !room.pot && !room.players.size; // la dejaron todos y solo queda la TV
+  if (room && !fresh && !room.recovered) return room;
+  const copy = copyText ? sealer.open(copyText) : null;
+  if (!copy || copy.room !== roomId || copy.run === room?.run || closedPots.has(copy.id) || Date.now() - copy.at > COPY_DAYS * 86400000) return room;
+  if (room && !fresh && !(room.pot?.id === copy.id && copy.ver > room.recovered.ver && room.recovered.money === moneyNow(room.pot))) return room;
+  return recoverRoom(copy, room);
+}
+
+function recoverRoom(copy, old) {
+  const room = old || newRoom(null, copy.room);
+  if (room.state !== 'lobby') clearRound(room);
+  const leader = room.players.get(room.hostKey);
+  Object.assign(room, copy.game);
+  if (leader?.online) room.hostKey = leader.key;
+  room.pot = { ...copy.pot, accounts: new Map(copy.pot.accounts.map((a) => [a.pid, a])) };
+  const refunded = !!pozo.endRound(room.pot); // la ronda que iba no se puede seguir: se devuelve
+  for (const { count, ...saved } of copy.players) {
+    if (room.players.has(saved.key)) continue;
+    const player = newPlayer({ id: null }, saved.name, { ...saved, online: false });
+    room.players.set(player.key, player);
+    if (count && !player.directOnly) dealCards(room, player, room.cardsPerPlayer || count);
+  }
+  for (const key of copy.screens) if (!room.screens.has(key)) room.screens.set(key, { id: null, online: false, voice: false });
+  room.copy = { ver: copy.ver };
+  room.recovered = { ver: copy.ver, money: moneyNow(room.pot), refunded };
+  // La TV llegó antes que los celulares y abrió otra sala: vuelve a esta.
+  for (const s of io.sockets.sockets.values()) {
+    const from = rooms.get(s.data.screen?.roomId);
+    const { wanted } = s.data;
+    if (!from || from === room || from.players.size || wanted?.roomId !== room.id || !copy.screens.includes(wanted.key)) continue;
+    const { key } = s.data.screen;
+    room.screens.delete(wanted.key);
+    moveScreen(key, from.screens.get(key), from, room);
+    if (!screensOn(from).length) closeRoom(from);
+  }
+  if (![...room.players.values()].some((p) => p.online)) scheduleCleanup(room);
+  return room;
+}
+
+// Quien vuelve a entrar con su nombre recupera su cuenta, si nadie más en la sala la está usando.
+function accountFor(room, name) {
+  if (!room.pot) return null;
+  const theirs = (a) => (pozo.hasMoves(a) || a.pid === room.pot.keeper) && sameName(a.name, name);
+  return [...room.pot.accounts.values()].find((a) => theirs(a) && !playerByPid(room, a.pid)) || null;
 }
 
 // La misma persona puede tener la sala abierta en dos pestañas (cada QR que se escanea abre
@@ -588,6 +767,7 @@ function awardPrize(room, goal, player, cardIndex, cells) {
   }
   const nums = player.cards[cardIndex].cells.map((c) => (c.free ? 0 : c.num));
   prize.players.push({ pid: player.pid, name: player.name, nums, cells });
+  if (room.pot) pozo.award(room.pot, goal, prize.players.map((p) => p.pid));
   player.wins = (player.wins || 0) + 1;
   io.to(room.id).emit('winner', { goal, ...prizeSummary(prize) });
   io.to(tabsOf(player.key)).emit('winHighlight', { goal, cardIndex, cells });
@@ -686,13 +866,20 @@ function startProblem(room) {
   }
 
   // Todos los jugadores presentes deben tener sus cartones elegidos.
+  // (apostando, quien no ha puesto plata no hace esperar a nadie: mira la ronda)
+  const { pot } = room;
   const missing = [...room.players.values()]
     .filter((p) => p.online && !p.directOnly && !p.spectator && p.cards.length === 0)
+    .filter((p) => !pot?.on || (!p.resting && pozo.balanceOf(pot, p.pid) >= pot.price))
     .map((p) => p.name);
   if (missing.length) {
     return { error: `Faltan cartones por elegir: ${missing.join(', ')}.`, missing };
   }
-  return null;
+  if (!pot?.on) return null;
+  if (pot.closing) return { error: 'Están cerrando las cuentas. Para jugar, toca «Seguir jugando».' };
+  const paying = [...room.players.values()].filter((p) => paysRound(room, p));
+  if (paying.length > 1) return null;
+  return { error: `${paying.length ? `Solo ${paying[0].name} tiene` : 'Nadie tiene'} plata para esta ronda. Para apostar hacen falta al menos dos.` };
 }
 
 // Empieza una ronda: balotas nuevas, marcas en limpio y a sacarlas solas.
@@ -705,6 +892,8 @@ function beginRound(room) {
     p.marked = p.cards.map(() => new Set());
     p.almost = null;
   }
+  chargeRound(room);
+  room.recovered = null;
   // Arranca solo en automático; el cantor lo pausa si prefiere sacarlas a mano.
   startAutoDraw(room, TIMING.firstBall);
 
@@ -741,6 +930,38 @@ io.on('connection', (socket) => {
     socket.join([room.id, tabsOf(player.key)]);
   };
 
+  // Vuelve a su puesto, con lo que tenía.
+  const comeBack = (room, player, cb) => {
+    const { key } = player;
+    player.id = socket.id;
+    player.online = true;
+    enter(room, player);
+    cancelCleanup(room);
+    // El creador de la sala recupera el rol de cantor al volver (p. ej. tras
+    // bloquear el móvil): el traspaso por desconexión es solo temporal.
+    if (room.ownerKey === key) {
+      room.hostKey = key;
+    } else if (!player.spectator && hostIsGone(room)) {
+      room.hostKey = key; // si el cantor no está, el primero que vuelve toma el rol
+    }
+    if (room.hostKey === key) { // volvió a tiempo: ya no hay que buscarle reemplazo
+      clearTimeout(room.hostTimer);
+      room.hostTimer = null;
+    }
+    if (!player.spectator) resumeAutoDraw(room);
+
+    // Enviar estado actual y sus cartones/marcas tal como estaban.
+    socket.emit('roomUpdate', roomState(room));
+    sendYourCards(room, player);
+    socket.emit('chatLog', room.chat || []);
+    emitRoom(room);
+    greetWithPot(room, socket);
+    cb?.({
+      ok: true, roomId: room.id, key, pid: player.pid, isHost: key === room.hostKey, directOnly: !!player.directOnly,
+      spectator: !!player.spectator, name: player.name, recovered: room.recovered && { refunded: room.recovered.refunded },
+    });
+  };
+
   socket.on('createRoom', (data, cb) => {
     try {
       if (socket.data.roomId && rooms.has(socket.data.roomId)) {
@@ -768,16 +989,24 @@ io.on('connection', (socket) => {
       }
       const roomId = String(data?.roomId || '').trim().toUpperCase();
       const name = String(data?.name || '').trim().slice(0, 20) || 'Jugador';
-      const room = rooms.get(roomId);
-      if (!room) return cb?.({ ok: false, error: 'No existe esa sala. Revisa el código.' });
+      const room = findRoom(roomId, data?.copy);
+      if (!room) return cb?.({ ok: false, gone: true, error: 'No existe esa sala. Revisa el código.' });
       const device = String(data?.device || '').slice(0, 40);
+      // Con plata de por medio, si su puesto sigue ahí sin conexión, vuelve a él y no a otro con el mismo nombre.
+      const seat = room.pot && device && [...room.players.values()].find((p) => !p.online && p.device === device && sameName(p.name, name));
+      if (seat) return comeBack(room, seat, cb);
       const back = takeLeft(room, device, name);
       const player = newPlayer(socket, name, { ...back, key: makeKey(), id: socket.id, name, device, online: true });
+      const account = !back && accountFor(room, name);
+      if (account) player.pid = account.pid;
       const late = roundIsOn(room);
+      // Apostando no se cobra sin preguntar: entra mirando y, si quiere jugar esta ronda, la paga.
+      const unpaid = room.pot?.round && !room.pot.round.stakes[player.pid];
+      if (unpaid) Object.assign(player, { cards: [], marked: [], spectator: true, sitOut: true });
       // Con la partida empezada también se juega: recibe sus cartones ya mismo (en modo Libre, los
       // elige). Si ya hay ganador, entra como ESPECTADOR: mira y juega en la próxima ronda.
       if (room.state !== 'lobby' && !late && !player.cards.length) player.spectator = true;
-      else if (late && room.cardsPerPlayer && !player.cards.length) dealLate(room, player, room.cardsPerPlayer);
+      else if (late && !unpaid && room.cardsPerPlayer && !player.cards.length) dealLate(room, player, room.cardsPerPlayer);
       if (!room.ownerKey) { // la sala la abrió una TV: el primero que entra la dirige
         room.ownerKey = player.key;
         usePrefs(room, data);
@@ -790,11 +1019,12 @@ io.on('connection', (socket) => {
       socket.emit('chatLog', room.chat || []);
       dealShared(room);
       emitRoom(room);
+      greetWithPot(room, socket);
       if (room.state !== 'lobby') sendYourCards(room, player);
       if (late) announceLate(room, player);
       cb?.({
         ok: true, roomId, key: player.key, pid: player.pid, spectator: player.spectator, isHost: player.key === room.hostKey,
-        late: late && !player.spectator, back: !!back,
+        late: late && !player.spectator, back: !!back, recovered: room.recovered && { refunded: room.recovered.refunded },
       });
     } catch (e) {
       cb?.({ ok: false, error: 'No se pudo unir a la sala' });
@@ -815,34 +1045,11 @@ io.on('connection', (socket) => {
       if (socket.data.roomId && socket.data.roomId !== roomId) {
         return cb?.({ ok: false, error: 'Ya estás en otra sala.' });
       }
-      const room = rooms.get(roomId);
+      const room = findRoom(roomId, data?.copy);
       if (!room) return cb?.({ ok: false, error: 'room-gone' });
       const player = room.players.get(key);
       if (!player) return cb?.({ ok: false, error: 'player-gone' });
-
-      player.id = socket.id;
-      player.online = true;
-      enter(room, player);
-      cancelCleanup(room);
-      // El creador de la sala recupera el rol de cantor al volver (p. ej. tras
-      // bloquear el móvil): el traspaso por desconexión es solo temporal.
-      if (room.ownerKey === key) {
-        room.hostKey = key;
-      } else if (!player.spectator && hostIsGone(room)) {
-        room.hostKey = key; // si el cantor no está, el primero que vuelve toma el rol
-      }
-      if (room.hostKey === key) { // volvió a tiempo: ya no hay que buscarle reemplazo
-        clearTimeout(room.hostTimer);
-        room.hostTimer = null;
-      }
-      if (!player.spectator) resumeAutoDraw(room);
-
-      // Enviar estado actual y sus cartones/marcas tal como estaban.
-      socket.emit('roomUpdate', roomState(room));
-      sendYourCards(room, player);
-      socket.emit('chatLog', room.chat || []);
-      emitRoom(room);
-      cb?.({ ok: true, roomId, key, pid: player.pid, isHost: key === room.hostKey, directOnly: !!player.directOnly, spectator: !!player.spectator, name: player.name });
+      comeBack(room, player, cb);
     } catch (e) {
       cb?.({ ok: false, error: 'No se pudo volver a la sala' });
     }
@@ -902,19 +1109,30 @@ io.on('connection', (socket) => {
     const { room, player } = ctx;
     // En lobby cualquiera puede elegir; con la partida empezada solo quien no tiene cartones
     // (por ejemplo, quien se reincorporó tarde a la partida).
-    if (room.state !== 'lobby' && player.cards.length > 0) {
+    // Apostando, quien mira la ronda puede pagar sus cartones y entrar.
+    const buying = !!room.pot?.round && !room.pot.round.stakes[player.pid];
+    if (room.state !== 'lobby' && player.cards.length > 0 && !buying) {
       return cb?.({ ok: false, error: 'La partida ya empezó.' });
     }
     if (player.directOnly) return cb?.({ ok: false, error: 'Estás dirigiendo el juego (sin cartones).' });
-    if (player.spectator && room.state !== 'lobby') {
+    if (player.spectator && room.state !== 'lobby' && !buying) {
       return cb?.({ ok: false, error: 'Estás de espectador. Podrás jugar en la próxima ronda.' });
     }
 
     // Si el cantor fijó la cantidad, manda esa; aquí solo se cambian por otros al azar.
     const count = room.cardsPerPlayer || Math.min(4, Math.max(1, Math.floor(Number(data?.count)) || 1));
     const late = roundIsOn(room);
-    if (late) dealLate(room, player, count);
-    else dealCards(room, player, count);
+    const cost = buying ? room.pot.price * count : 0;
+    if (buying && !late) return cb?.({ ok: false, error: 'Esta ronda ya se acabó. En la próxima juegas.' });
+    if (cost > pozo.balanceOf(room.pot || pozo.newPot(), player.pid)) return cb?.({ ok: false, error: 'No te alcanza el saldo. Pon más plata para jugar.' });
+    if (late) {
+      const dealt = dealLate(room, player, count);
+      if (buying) player.sitOut = !dealt;
+      if (buying && dealt) {
+        player.resting = false;
+        pozo.stake(room.pot, player.pid, cost);
+      }
+    } else dealCards(room, player, count);
     emitRoom(room);
     sendYourCards(room, player);
     if (late) announceLate(room, player);
@@ -1113,7 +1331,7 @@ io.on('connection', (socket) => {
     // start: la ronda empieza de una vez, sin quedarse en la sala de espera.
     const keepCards = data?.keepCards === true;
     const start = data?.start === true;
-    clearRound(room);
+    clearRound(room); // apostando, si faltó algún ganador, aquí se devuelve la plata
     for (const p of room.players.values()) {
       p.keptCards = keepCards && p.cards.length > 0;
       if (keepCards) {
@@ -1139,6 +1357,151 @@ io.on('connection', (socket) => {
     cb?.({ ok: true, kept: keepCards, started: start && !problem, error: problem?.error });
   });
 
+  // --- Jugar apostando ---
+  // El cantor decide si se apuesta y cuánto; quien guarda la plata confirma lo que le llega.
+  const money = (event, handler) => socket.on(event, (data, cb) => {
+    const ctx = getRoomPlayer();
+    if (!ctx) return cb?.({ ok: false, error: 'Sala no encontrada' });
+    const { room, player } = ctx;
+    if (!room.pot && event !== 'setPot') return cb?.({ ok: false, error: 'Aquí no se está apostando.' });
+    const error = handler({ room, player, pot: room.pot, data: data || {}, host: isHostOf(room), keeper: room.pot?.keeper === player.pid });
+    if (!error) emitRoom(room);
+    cb?.(error ? { ok: false, error } : { ok: true });
+  });
+  const ONLY_KEEPER = 'Eso solo lo puede hacer quien guarda la plata.';
+  // La cuenta que se va a tocar (`pid`) y cuánto (`amount`).
+  const personIn = (pot, data) => pot.accounts.get(String(data.pid || ''));
+
+  money('setPot', ({ room, player, data, host }) => {
+    if (!host) return 'Solo el cantor puede cambiar las apuestas.';
+    if (room.state !== 'lobby') return 'La partida ya empezó.';
+    const pot = room.pot || (room.pot = pozo.newPot());
+    if (pot.closing) return 'Están cerrando las cuentas.';
+    if (data.price !== undefined && !pozo.isMoney(data.price, pozo.LIMITS.price)) return 'El valor del cartón va de $100 a $100.000, de $100 en $100.';
+    if (data.buyIn !== undefined && data.buyIn !== 0 && !pozo.isMoney(data.buyIn)) return 'Ese monto no es válido.';
+    if (data.first !== undefined && !(Number.isInteger(data.first) && data.first >= 5 && data.first <= 95)) return 'La línea se puede llevar entre 5% y 95%.';
+    for (const field of ['price', 'buyIn', 'first']) if (data[field] !== undefined) pot[field] = data[field];
+    if (typeof data.on === 'boolean') pot.on = data.on;
+    if (!playerByPid(room, pot.keeper) && !pozo.held(pot)) pot.keeper = player.pid; // de entrada, el cantor
+    for (const p of room.players.values()) pozo.accountOf(pot, p);
+    const phone = pozo.cleanPhone(data.phone);
+    if (phone && pot.keeper === player.pid) pozo.accountOf(pot, player).phone = phone;
+    pozo.seatKeeper(pot, !keeperOf(room)?.directOnly);
+    return null;
+  });
+
+  // Quién guarda la plata, y su Nequi. Ella misma también puede escribir su número.
+  money('setKeeper', ({ room, pot, data, host, keeper }) => {
+    const next = playerByPid(room, String(data.pid || ''));
+    if (!host && !(keeper && next?.pid === pot.keeper)) return 'Solo el cantor puede cambiar quién guarda la plata.';
+    if (!next) return 'Esa persona ya no está en la sala.';
+    const phone = pozo.cleanPhone(data.phone);
+    if (data.phone && !phone) return 'Ese número no parece un celular: son 10 números y empieza por 3.';
+    const acc = pozo.accountOf(pot, next);
+    if (phone) acc.phone = phone;
+    if (pot.keeper !== next.pid) {
+      pot.keeper = next.pid;
+      pozo.seatKeeper(pot, !next.directOnly);
+      tellMoney(room, next.pid, { type: 'keeper', amount: pozo.held(pot) - pozo.balanceOf(pot, next.pid) });
+    }
+    return null;
+  });
+
+  // "Ya los pasé": queda por confirmar hasta que quien guarda la plata la vea en su Nequi.
+  money('potSent', ({ room, player, pot, data, keeper }) => {
+    if (!pot.on || pot.closing) return 'Ahora no se está apostando.';
+    if (keeper) return 'Tú guardas la plata: anota lo tuyo en la lista.';
+    if (player.directOnly) return 'Estás dirigiendo el juego (sin cartones).';
+    const amount = data.amount === undefined ? pot.buyIn : data.amount;
+    if (!pozo.isMoney(amount)) return 'Escribe cuánto pasaste, de $100 en $100.';
+    const phone = pozo.cleanPhone(data.phone);
+    if (data.phone && !phone) return 'Ese número no parece un celular: son 10 números y empieza por 3.';
+    const acc = pozo.accountOf(pot, player);
+    if (phone) acc.phone = phone;
+    acc.pending = amount;
+    tellMoney(room, pot.keeper, { type: 'sent', name: player.name, amount });
+    return null;
+  });
+  // Su Nequi, para que al final le pasen lo suyo. Solo lo ve quien guarda la plata.
+  money('potPhone', ({ pot, player, data }) => {
+    const phone = pozo.cleanPhone(data.phone);
+    if (!phone) return 'Ese número no parece un celular: son 10 números y empieza por 3.';
+    pozo.accountOf(pot, player).phone = phone;
+    return null;
+  });
+  money('potUnsent', ({ pot, player }) => {
+    pozo.accountOf(pot, player).pending = 0;
+    return null;
+  });
+  // "Me llegó" (o no). `amount` es lo que se veía al tocar, por si justo cambió.
+  money('potConfirm', ({ room, pot, data, keeper }) => {
+    if (!keeper) return ONLY_KEEPER;
+    const acc = personIn(pot, data);
+    if (!acc?.pending || acc.pending !== data.amount) return 'Eso acaba de cambiar. Mira la lista otra vez.';
+    const { pending } = acc;
+    if (data.ok === false) acc.pending = 0;
+    else pozo.deposit(acc, pending);
+    tellMoney(room, acc.pid, { type: data.ok === false ? 'no' : 'ok', amount: pending });
+    return null;
+  });
+  // Plata en la mano: quien la guarda anota lo que le dieron o lo que devolvió.
+  money('potCash', ({ room, pot, data, keeper }) => {
+    if (!keeper) return ONLY_KEEPER;
+    const acc = personIn(pot, data);
+    if (!acc) return 'Esa persona ya no está en la sala.';
+    const all = data.back && acc.balance > 0 && data.amount === acc.balance; // un empate puede dejar saldos como $9.233
+    if (!all && !pozo.isMoney(data.amount)) return 'Escribe cuánto, de $100 en $100.';
+    if (data.back) {
+      if (pot.round) return 'Se puede devolver cuando termine la ronda, desde la sala.';
+      if (data.amount > acc.balance) return 'No tiene tanto saldo.';
+      pozo.withdraw(acc, data.amount);
+    } else pozo.deposit(acc, data.amount);
+    acc.auto = false;
+    if (acc.pid !== pot.keeper) tellMoney(room, acc.pid, { type: data.back ? 'back' : 'ok', amount: data.amount });
+    return null;
+  });
+  money('potRest', ({ player, data }) => {
+    player.resting = data.on === true;
+    return null;
+  });
+  // Cerrar las cuentas: se deja de jugar y se ve cuánto le toca a cada quien. También se puede volver.
+  money('potClose', ({ room, pot, data, host, keeper }) => {
+    if (!host && !keeper) return ONLY_KEEPER;
+    if (data.on === false) {
+      pot.closing = false;
+      return null;
+    }
+    if (room.state !== 'lobby') return 'Primero hay que terminar la ronda.';
+    const waiting = [...pot.accounts.values()].filter((a) => a.pending).map((a) => a.name);
+    if (waiting.length) return `Falta confirmar lo que pasó ${joinNames(waiting)}.`;
+    pot.closing = true;
+    return null;
+  });
+  money('potPaid', ({ room, pot, data, keeper }) => {
+    if (!keeper) return ONLY_KEEPER;
+    const acc = personIn(pot, data);
+    if (!pot.closing || !acc || acc.pid === pot.keeper) return 'Primero hay que cerrar las cuentas.';
+    if (data.on === false) [acc.balance, acc.sent] = [acc.balance + acc.sent, 0];
+    else {
+      if (!acc.balance) return 'A esa persona no le queda nada por pagar.';
+      tellMoney(room, acc.pid, { type: 'paid', amount: acc.balance });
+      [acc.sent, acc.balance] = [acc.sent + acc.balance, 0];
+    }
+    return null;
+  });
+  // Ya se le pagó a todos: se borran las cuentas y se vuelve a jugar sin apostar.
+  money('potEnd', ({ room, pot, host, keeper }) => {
+    if (!host && !keeper) return ONLY_KEEPER;
+    const owed = [...pot.accounts.values()].filter((a) => a.balance && a.pid !== pot.keeper).map((a) => a.name);
+    if (!pot.closing || owed.length) return `Falta pagarle a ${joinNames(owed) || 'alguien'}.`;
+    closedPots.add(pot.id);
+    const { phone } = pot.accounts.get(pot.keeper) || {};
+    room.pot = pozo.newPot(pot);
+    const next = keeperOf(room);
+    if (next) pozo.accountOf(room.pot, next).phone = phone;
+    return null;
+  });
+
   // --- La TV ---
   // Muestra la sala en grande y canta, pero no juega ni dirige: no va en la lista de jugadores.
   // Abre su propia sala (o vuelve a la que tenía) y la dirige el primero que entre.
@@ -1153,6 +1516,7 @@ io.on('connection', (socket) => {
       if (mine && rooms.has(mine.roomId)) return cb?.({ ok: true, ...mine });
       const old = rooms.get(String(data?.roomId || ''));
       const known = !!old?.screens.has(String(data?.key || ''));
+      if (!known) socket.data.wanted = { roomId: String(data?.roomId || ''), key: String(data?.key || '') }; // si un celular la recupera, vuelve a ella
       const room = known ? old : newRoom();
       const key = known ? String(data.key) : makeKey();
       showOnScreen(room, key, data?.voice === true);
@@ -1286,4 +1650,4 @@ function start() {
 // `node server.js` arranca el juego; las pruebas lo cargan con require() sin arrancarlo.
 if (require.main === module) start();
 
-module.exports = { server, io, rooms, TIMING, AUTO_SPEEDS };
+module.exports = { server, io, rooms, TIMING, AUTO_SPEEDS, sealer, closedPots };

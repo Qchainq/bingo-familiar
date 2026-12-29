@@ -70,8 +70,8 @@ test('abre con la frase nueva y no con la de antes', async () => {
 });
 
 test('en automático la frase de inicio se oye entera y luego sale la primera balota', async () => {
-  h.TIMING.firstBall = 500;
-  const { log, spoken } = await singer({ auto: true, seconds: (k) => (k === 'intro' ? 1.2 : 0.05) });
+  h.TIMING.firstBall = 1500; // menos que la frase, pero con tiempo para que la página arranque
+  const { log, spoken } = await singer({ auto: true, seconds: (k) => (k === 'intro' ? 2.2 : 0.05) });
   await h.until('canta sola la primera', () => spoken().some((x) => x.startsWith('ball')));
   assert.equal(log[0], 'intro');
   assert.equal(log[1], 'fin intro', 'el número no la corta');

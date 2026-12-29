@@ -43,6 +43,9 @@ export const MODE_GOALS_CLIENT = {
   x: ['x'],
 };
 
+// $12.000
+export function pesos(n) { return `$${String(n).replace(/\B(?=(\d{3})+$)/g, '.')}`; }
+
 // Lo que gira la balota antes de caer, igual en todas las pantallas.
 export const SPIN_MS = 1600;
 export const LETTERS = ['B', 'I', 'N', 'G', 'O'];

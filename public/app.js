@@ -1,6 +1,6 @@
 import {
   ALL_CELLS, AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS_CLIENT, SPIN_MS,
-  baseUrl, esc, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg,
+  baseUrl, esc, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg, pesos,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
 import { keepAwakeWhile, playAwakeVideo, releaseWakeLock, requestWakeLock } from './comun/pantalla.js';
@@ -9,6 +9,7 @@ import {
   hush, popSound, prefetchVoice, previewVoice, restartAudio, setupVoice, singing, sings, voiceDir, wakeAudio,
 } from './comun/voz.js';
 import * as voz from './comun/voz.js';
+import * as pozo from './pozo.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -136,6 +137,7 @@ function resetLocal() {
   lastRoster = null;
   lastHostPid = null;
   resetChat();
+  pozo.forgetPot();
 }
 
 // ---------------------------------------------------------------------------
@@ -171,6 +173,7 @@ function showView(name) {
   const changed = !$('view-' + name).classList.contains('active');
   ['home', 'lobby', 'game'].forEach((v) => $('view-' + v).classList.toggle('active', v === name));
   if (changed) goTop();
+  if (name === 'home') offerMoneyRoom();
   if (name === 'game') requestWakeLock();
   else releaseWakeLock();
 }
@@ -447,6 +450,7 @@ function render() {
   if (!state.room) return;
   if ($('view-lobby').classList.contains('active')) renderLobby();
   if ($('view-game').classList.contains('active')) renderGame();
+  pozo.renderPot();
 }
 
 function setText(id, text) { $(id).textContent = text; }
@@ -529,9 +533,9 @@ function renderLobby() {
   const waiting = r.players.filter((p) => p.online && !p.directOnly && !p.spectator && !p.cardCount);
   const ready = roster.filter((p) => p.cardCount > 0 && p.online !== false).length;
   $('btnStart').classList.toggle('hidden', !state.isHost);
-  setText('lobbyReady', state.isHost
+  setText('lobbyReady', pozo.lobbyStatus() || (state.isHost
     ? (waiting.length ? `Faltan cartones: ${waiting.map((p) => p.name).join(', ')}` : ready ? `${ready} ${ready === 1 ? 'jugador listo' : 'jugadores listos'}` : 'Esperando jugadores')
-    : (mine ? 'Esperando a que el cantor comience…' : 'Elige tus cartones para poder comenzar.'));
+    : (mine ? 'Esperando a que el cantor comience…' : 'Elige tus cartones para poder comenzar.')));
 }
 
 // Mis cartones en pequeño, para verlos (y cambiarlos) antes de empezar.
@@ -576,8 +580,9 @@ function renderPlayerList(r, roster) {
   const seen = seenPids;
   seenPids = new Set(roster.map((p) => p.pid));
   list.innerHTML = roster.map((p) => {
+    const money = pozo.playerNote(p.pid);
     const [cls, status] = p.online === false ? ['off', 'Desconectado']
-      : p.cardCount > 0 ? ['ok', cardsText(p.cardCount)]
+      : money ? ['wait', money] : p.cardCount > 0 ? ['ok', cardsText(p.cardCount)]
         : p.spectator ? ['', 'Mirando'] : ['wait', 'Sin cartón'];
     // Solo el cantor: quitar a un jugador (p. ej. quien se fue sin elegir cartones
     // y está bloqueando el inicio).
@@ -747,8 +752,8 @@ function renderGamePlayers(r) {
   const host = r.players.find((p) => p.isHost);
   document.querySelectorAll('.cantor-name').forEach((el) => { el.textContent = host ? host.name : '—'; });
   const html = playersInGame(r).map((p) => {
-    const cards = p.cardCount ? cardsText(p.cardCount) : (p.spectator ? 'mirando' : '');
-    return `<li${p.online === false ? ' class="off"' : ''}><span class="dot" style="background:${avatarColor(p)}"></span>${esc(p.name)}${winsBadge(p)}<span class="ip-cards">${cards}</span></li>`;
+    const cards = [p.spectator ? 'mirando' : p.cardCount ? cardsText(p.cardCount) : '', pozo.saldoOf(p.pid)].filter(Boolean).join(' · ');
+    return `<li${p.online === false ? ' class="off"' : ''}><span class="dot" style="background:${avatarColor(p)}"></span><span class="ip-name">${esc(p.name)}</span>${winsBadge(p)}<span class="ip-cards">${cards}</span></li>`;
   }).join('') || '<li class="ip-empty">Sin jugadores</li>';
   document.querySelectorAll('.info-players').forEach((el) => { el.innerHTML = html; });
 }
@@ -756,7 +761,7 @@ function renderGamePlayers(r) {
 // Tablero con los 75 números para quien no tiene cartones.
 function renderBoard(called) {
   setText('boardNote', state.spectator
-    ? 'Estás mirando. En la próxima ronda juegas.'
+    ? pozo.watchingNote() || 'Estás mirando. En la próxima ronda juegas.'
     : 'Tú diriges: todos marcan en su celular.');
   const box = $('board');
   if (!box.children.length) {
@@ -872,7 +877,7 @@ function renderCardTabs(area, near) {
 // ---------------------------------------------------------------------------
 // Volver a la sala de la sesión guardada.
 function rejoin(sess) {
-  socket.emit('rejoinRoom', { roomId: sess.roomId, key: sess.key }, (resp) => {
+  socket.emit('rejoinRoom', { roomId: sess.roomId, key: sess.key, copy: pozo.copyFor(sess.roomId) }, (resp) => {
     if (!resp.ok) {
       const lostRoom = resp.error === 'room-gone';
       const lostPlayer = resp.error === 'player-gone';
@@ -880,7 +885,8 @@ function rejoin(sess) {
       resetLocal();
       showView('home');
       if (lostRoom) {
-        $('homeError').textContent = 'La sala se perdió porque el servidor se reinició. Crea una sala nueva para volver a jugar.';
+        $('homeError').textContent = `La sala se perdió porque el servidor se reinició. Crea una sala nueva para volver a jugar.${pozo.lostMoney(sess.roomId)}`;
+        offerMoneyRoom();
       } else if (lostPlayer) {
         $('homeError').textContent = 'Tu lugar en esa sala ya no existe. Vuelve a entrar con el código.';
       } else {
@@ -902,11 +908,17 @@ function rejoin(sess) {
     saveSession();
     clearInvite();
     if (state.room) showView(state.room.state === 'lobby' ? 'lobby' : 'game');
-    toast('✅ Estás de nuevo en tu sala.');
+    tellRecovered(resp);
     render();
     [...pendingMarks.keys()].forEach(sendMark); // lo que marcó mientras no había conexión
     if (inGame() && sings()) prefetchVoice();
   });
+}
+
+// Apostando, la sala vuelve aunque el servidor se reinicie: cada celular guarda la copia de las cuentas.
+function tellRecovered(resp) {
+  if (!resp.recovered) toast('✅ Estás de nuevo en tu sala.');
+  else toast(`✅ El servidor se reinició, pero la sala volvió con el saldo de todos.${resp.recovered.refunded ? ' La ronda que iba se devolvió.' : ''}`, 6000);
 }
 
 let connectedBefore = false;
@@ -922,7 +934,7 @@ socket.on('connect', () => {
   if (invitedRoom && invitedRoom !== sess.roomId) {
     socket.emit('checkSession', { roomId: sess.roomId, key: sess.key }, (resp) => {
       if (!invitedRoom) return; // ya entró a otra sala mientras tanto
-      if (!resp.ok) return clearSession();
+      if (!resp.ok && !pozo.copyFor(sess.roomId)) return clearSession();
       $('btnResume').textContent = `Volver a mi sala ${sess.roomId}`;
       $('btnResume').classList.remove('hidden');
     });
@@ -955,7 +967,7 @@ function notifyRoster(data) {
       if (!old && data.state === 'playing' && !isMe(p)) toast(`👋 ${p.name} entró a la partida`);
       if (!old) continue;
       if (old.online && !p.online) toast(`⚠️ ${p.name} se desconectó`);
-      if (!old.online && p.online && !isMe(p)) toast(`↩️ ${p.name} volvió`);
+      if (!old.online && p.online && !isMe(p)) toast(`👋 ${p.name} volvió`);
     }
     for (const [pid, old] of lastRoster) {
       if (!cur.has(pid)) toast(`👋 ${old.name} salió de la sala`);
@@ -1070,6 +1082,7 @@ function showPrize(goal, prize) {
     const nums = c.cells.map((i) => c.nums[i]).filter(Boolean).join(', ');
     return `<figure>${miniCard(c.nums, `Cartón de ${c.name}. Ganó con ${nums}`, c.cells)}${tie ? `<figcaption>${esc(c.name)}</figcaption>` : ''}</figure>`;
   }).join('');
+  pozo.showPrizeMoney(goal);
   $('winOverlay').classList.toggle('mine', mine);
   $('winOverlay').classList.toggle('with-card', cards.length > 0);
   prizeShownAt = Date.now();
@@ -1184,14 +1197,18 @@ $('btnJoin').addEventListener('click', () => {
   const name = readName();
   localStorage.setItem('bingoName', name);
   if (!code) return ($('homeError').textContent = 'Escribe el código de la sala.');
-  socket.emit('joinRoom', { roomId: code, name, ...myPrefs() }, (resp) => {
-    if (!resp.ok) return ($('homeError').textContent = resp.error);
+  socket.emit('joinRoom', { roomId: code, name, ...myPrefs(), copy: pozo.copyFor(code) }, (resp) => {
+    if (!resp.ok) {
+      const lost = resp.gone ? pozo.lostMoney(code) : '';
+      $('homeError').textContent = lost ? `Esa sala ya no se puede recuperar.${lost}` : resp.error;
+      return offerMoneyRoom();
+    }
     $('homeError').textContent = '';
     state.roomId = resp.roomId;
     state.playerKey = resp.key;
     state.pid = resp.pid;
     state.isHost = !!resp.isHost; // si el cantor se había caído, el rol es de quien llega
-    state.directOnly = false;
+    state.directOnly = !!resp.directOnly; // volvió a su puesto y solo dirigía
     state.spectator = !!resp.spectator;
     state.name = name;
     catchUpBalls();
@@ -1203,28 +1220,32 @@ $('btnJoin').addEventListener('click', () => {
     showView(playing ? 'game' : 'lobby');
     syncVoice();
     render();
-    if (resp.late) showLateCard(resp.back);
+    if (resp.recovered && pozo.copyFor(code)) tellRecovered(resp);
+    else if (resp.late) showLateCard(resp.back);
     else if (state.isHost && state.room && state.room.screens) toast('🎤 Entraste de primero: tú diriges el juego.', 4000);
   });
 });
 
-function copyRoomCode() {
-  const code = state.room ? state.room.id : '';
-  if (!code) return;
-  const done = () => toast(`Código ${code} copiado.`);
+function copyText(text, message) {
+  const done = () => toast(message, 3500);
   const fallback = () => {
     const ta = document.createElement('textarea');
-    ta.value = code;
+    ta.value = text;
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand('copy'); done(); } catch (e) { toast('Código: ' + code); }
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch (e) { /* no se pudo */ }
+    if (copied) done(); else toast(`Cópialo a mano: ${text}`, 6000);
     ta.remove();
   };
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(code).then(done).catch(fallback);
+    navigator.clipboard.writeText(text).then(done).catch(fallback);
   } else {
     fallback();
   }
+}
+function copyRoomCode() {
+  if (state.room) copyText(state.room.id, `Código ${state.room.id} copiado.`);
 }
 
 $('btnCopyCode').addEventListener('click', copyRoomCode);
@@ -1267,7 +1288,7 @@ function leaveRoomNow() {
 function askLeave() {
   const alone = !state.room || !state.room.players.some((p) => p.online !== false && !isMe(p));
   const what = !state.isHost ? 'Puedes volver a entrar con el mismo código.' : alone ? 'No hay nadie más conectado: la sala se cerrará.' : 'El mando pasará a otro jugador.';
-  ask('¿Salir de la sala?', what, 'Salir', leaveRoomNow);
+  ask('¿Salir de la sala?', pozo.leaveNote() + what, 'Salir', leaveRoomNow);
 }
 
 // Pregunta con la hoja de la app: la del navegador es distinta en cada celular.
@@ -1331,6 +1352,11 @@ $('lateCardCount').addEventListener('click', (e) => {
 });
 
 $('btnStart').addEventListener('click', () => {
+  const q = pozo.startQuestion();
+  if (q) ask(q.title, q.text, q.yes, startGame);
+  else startGame();
+});
+function startGame() {
   socket.emit('startGame', {}, (resp) => {
     if (!resp.ok) {
       let msg = resp.error || '';
@@ -1346,7 +1372,7 @@ $('btnStart').addEventListener('click', () => {
       $('lobbyError').textContent = '';
     }
   });
-});
+}
 
 $('modeSelect').addEventListener('click', (e) => {
   const btn = e.target.closest('.mode-opt');
@@ -1413,6 +1439,7 @@ function nextRound(keepCards) {
   if (Date.now() - lastRoundTap < 1500) return; // doble toque
   lastRoundTap = Date.now();
   $('confirmModal').classList.add('hidden');
+  $('plataModal').classList.add('hidden');
   socket.emit('resetGame', { keepCards, start: true }, (resp) => {
     if (!resp || !resp.ok || resp.error) toast((resp && resp.error) || 'No se pudo empezar otra ronda');
   });
@@ -1423,7 +1450,20 @@ $('btnAgain').addEventListener('click', () => { if (prizeSettled()) nextRound(tr
 $('btnAgainNew').addEventListener('click', () => { if (prizeSettled()) nextRound(false); });
 $('btnNext').addEventListener('click', () => nextRound(true));
 
-$('btnReset').addEventListener('click', () => $('confirmModal').classList.remove('hidden'));
+$('btnReset').addEventListener('click', () => {
+  const note = pozo.cancelNote();
+  setText('confirmNote', note);
+  $('confirmNote').classList.toggle('hidden', !note);
+  $('btnConfirmClose').classList.toggle('hidden', !!note || !pozo.offerToClose());
+  $('confirmModal').classList.remove('hidden');
+});
+$('btnConfirmClose').addEventListener('click', () => {
+  $('confirmModal').classList.add('hidden');
+  socket.emit('resetGame', { keepCards: true }, (resp) => {
+    if (!resp || !resp.ok) return toast((resp && resp.error) || 'No se pudo volver a la sala');
+    pozo.closeAccounts();
+  });
+});
 $('btnConfirmCancel').addEventListener('click', () => $('confirmModal').classList.add('hidden'));
 $('btnConfirmKeep').addEventListener('click', () => nextRound(true));
 $('btnConfirmOk').addEventListener('click', () => nextRound(false));
@@ -1538,7 +1578,7 @@ $('btnHistoryClose').addEventListener('click', () => $('historyModal').classList
 $('btnWinClose').addEventListener('click', () => $('winOverlay').classList.add('hidden'));
 
 // Cerrar overlays tocando fuera de la tarjeta
-['winOverlay', 'historyModal', 'confirmModal', 'soundModal', 'inviteModal', 'tvModal', 'askModal'].forEach((id) => {
+['winOverlay', 'historyModal', 'confirmModal', 'soundModal', 'inviteModal', 'tvModal', 'askModal', 'plataModal'].forEach((id) => {
   $(id).addEventListener('click', (e) => {
     if (e.target === $(id)) $(id).classList.add('hidden');
   });
@@ -1723,20 +1763,21 @@ setInterval(() => {
 // ---------------------------------------------------------------------------
 // Compartir enlace (Web Share / WhatsApp)
 // ---------------------------------------------------------------------------
-function shareRoomLink() {
-  if (!state.room) return;
-  const base = baseUrl(serverInfo) || location.origin;
-  const url = `${base}/?room=${state.room.id}`;
-  const text = `🎱 ¡Únete a mi Bingo Familiar! Sala ${state.room.id}`;
-  const wa = `https://wa.me/?text=${encodeURIComponent(text + ' ' + url)}`;
+function share(text, url) {
+  const wa = `https://wa.me/?text=${encodeURIComponent(url ? `${text} ${url}` : text)}`;
   if (navigator.share) {
-    navigator.share({ title: 'Bingo Familiar', text, url }).catch((err) => {
+    navigator.share({ title: 'Bingo Familiar', text, ...(url ? { url } : {}) }).catch((err) => {
       if (err && err.name === 'AbortError') return;
       window.open(wa, '_blank', 'noopener');
     });
     return;
   }
   window.open(wa, '_blank', 'noopener');
+}
+function shareRoomLink() {
+  if (!state.room) return;
+  const base = baseUrl(serverInfo) || location.origin;
+  share(`🎱 ¡Únete a mi Bingo Familiar! Sala ${state.room.id}`, `${base}/?room=${state.room.id}`);
 }
 $('btnShareLobby').addEventListener('click', shareRoomLink);
 $('btnShareInvite').addEventListener('click', shareRoomLink);
@@ -1808,6 +1849,8 @@ document.addEventListener('keydown', (e) => {
     $('inviteModal').classList.add('hidden');
     $('tvModal').classList.add('hidden');
     $('askModal').classList.add('hidden');
+    $('plataModal').classList.add('hidden');
+    $('btnFormClose').click();
     if (chatOpen) setChatOpen(false);
     return;
   }
@@ -1825,6 +1868,29 @@ document.addEventListener('keydown', (e) => {
     if (!$('btnAuto').disabled) $('btnAuto').click();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Jugar apostando (pozo.js)
+// ---------------------------------------------------------------------------
+pozo.setupPot({
+  socket, state, toast, ask, icon, myself, avatarColor, copyText, share, pop: popSound,
+  chooseCards: (count) => chooseCards(count, toast, showLateCard),
+  showPrize: (goal) => { if (state.room && state.room.winners[goal]) showPrize(goal, state.room.winners[goal]); },
+});
+// Se salió de una sala donde todavía tiene saldo: la portada ofrece volver a ella.
+function offerMoneyRoom() {
+  const found = !readSession() && pozo.roomWithMoney();
+  $('btnMoneyRoom').classList.toggle('hidden', !found);
+  if (found) $('btnMoneyRoom').textContent = `Volver a la sala ${found.roomId}: tienes ${pesos(found.balance)}`;
+}
+$('btnMoneyRoom').addEventListener('click', () => {
+  const found = pozo.roomWithMoney();
+  if (!found) return;
+  $('codeInput').value = found.roomId;
+  if (found.name) $('nameInput').value = found.name;
+  $('btnJoin').click();
+});
+offerMoneyRoom();
 
 // PWA: service worker mínimo (permite "Instalar app" en el navegador)
 if ('serviceWorker' in navigator) {
