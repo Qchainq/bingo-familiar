@@ -1,18 +1,25 @@
 {
+  "id": "/",
   "name": "Bingo Familiar",
   "short_name": "Bingo",
-  "description": "Bingo familiar multidispositivo: juega con tu familia desde el celular o la computadora.",
+  "description": "Juega bingo con tu familia: cada quien con su cartón, desde su celular, y la TV canta las balotas.",
   "lang": "es",
   "dir": "ltr",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
+  "categories": ["games", "entertainment"],
   "background_color": "#1a1140",
   "theme_color": "#1a1140",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icon-192.png?v=2", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png?v=2", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "instalar-1.jpg?v=2", "sizes": "720x1560", "type": "image/jpeg", "form_factor": "narrow", "label": "Tu cartón, en grande" },
+    { "src": "instalar-2.jpg?v=2", "sizes": "720x1560", "type": "image/jpeg", "form_factor": "narrow", "label": "Crea una sala o entra con el código" },
+    { "src": "instalar-3.jpg?v=2", "sizes": "720x1560", "type": "image/jpeg", "form_factor": "narrow", "label": "Todos ven quién ganó" }
   ]
 }

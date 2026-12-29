@@ -1,6 +1,6 @@
 import {
   ALL_CELLS, AVATAR_COLORS, FAVORITES, GOAL_LABEL, GOAL_SETS, GOAL_WIN, GROUPS, LETTERS, MODES, MODE_GOALS, SPIN_MS,
-  baseUrl, esc, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg, pesos,
+  baseUrl, esc, isLocalHost, letterFor, localNameUrl, modeOf, patternSvg, pesos, roomUrl,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
 import { followRoom } from './comun/estado.js';
@@ -86,9 +86,9 @@ function clearSession() {
   try { localStorage.removeItem(SESSION_KEY); } catch (e) { /* nada */ }
 }
 
-// Código del enlace o QR (?room=XXXX) con el que se abrió la página, mientras no se use.
+// Código del enlace o QR (/XXXX, o el de antes: ?room=XXXX) con el que se abrió la página, mientras no se use.
 // Manda sobre la sesión guardada: quien escanea un QR quiere entrar a ESA sala.
-let invitedRoom = (new URLSearchParams(location.search).get('room') || '').trim().toUpperCase();
+let invitedRoom = (/^\/(\w{4})$/.exec(location.pathname)?.[1] || new URLSearchParams(location.search).get('room') || '').trim().toUpperCase();
 
 // Ya se está en una sala: la invitación está usada. Se quita también de la dirección
 // para que al recargar se vuelva a la sala actual y no a la del enlace.
@@ -96,7 +96,7 @@ function clearInvite() {
   $('btnResume').classList.add('hidden');
   if (!invitedRoom) return;
   invitedRoom = '';
-  try { history.replaceState(null, '', location.pathname); } catch (e) { /* nada */ }
+  try { history.replaceState(null, '', '/'); } catch (e) { /* nada */ }
 }
 
 function resetLocal() {
@@ -465,7 +465,7 @@ function renderLobby() {
   const base = baseUrl(serverInfo);
   const showQr = !!base && state.isHost;
   $('qrWrap').classList.toggle('hidden', !showQr);
-  if (showQr) renderQR(`${base}/?room=${r.id}`, 'qrBox');
+  if (showQr) renderQR(roomUrl(base, r.id), 'qrBox');
   setText('qrCaption', !showQr ? `Comparte el enlace o dicta el código ${r.id}.`
     : isLocalHost() ? `Que escaneen el código, o escriban: ${base.replace('http://', '')}`
       : 'Que escaneen el código con la cámara, o envíales el enlace.');
@@ -1688,7 +1688,7 @@ $('nameInput').value = localStorage.getItem('bingoName') || '';
 // iPhone no permite pantalla completa: el botón no se muestra donde no sirve.
 if (!document.fullscreenEnabled) document.body.classList.add('no-fullscreen');
 
-// Si se abrió desde un enlace o QR con ?room=XXXX, rellenar el código solo.
+// Si se abrió desde el enlace o el QR de una sala, rellenar el código solo.
 if (invitedRoom) {
   $('codeInput').value = invitedRoom;
   setText('homeLead', `Te invitaron a la sala ${invitedRoom}. Escribe tu nombre y entra.`);
@@ -1870,7 +1870,7 @@ setInterval(() => {
 // Compartir enlace (Web Share / WhatsApp)
 // ---------------------------------------------------------------------------
 function share(text, url) {
-  const wa = `https://wa.me/?text=${encodeURIComponent(url ? `${text} ${url}` : text)}`;
+  const wa = `https://wa.me/?text=${encodeURIComponent(url ? `${text}\n${url}` : text)}`;
   if (navigator.share) {
     navigator.share({ title: 'Bingo Familiar', text, ...(url ? { url } : {}) }).catch((err) => {
       if (err && err.name === 'AbortError') return;
@@ -1883,7 +1883,7 @@ function share(text, url) {
 function shareRoomLink() {
   if (!state.room) return;
   const base = baseUrl(serverInfo) || location.origin;
-  share(`🎱 ¡Únete a mi Bingo Familiar! Sala ${state.room.id}`, `${base}/?room=${state.room.id}`);
+  share(`🎉 ¡Vamos a jugar bingo! Entra a la sala ${state.room.id}:`, roomUrl(base, state.room.id));
 }
 $('btnShareLobby').addEventListener('click', shareRoomLink);
 $('btnShareInvite').addEventListener('click', shareRoomLink);
@@ -1896,7 +1896,7 @@ $('btnShareGame').addEventListener('click', () => {
   setText('inviteNote', currentGoal(state.room) ? 'La partida ya empezó, pero puede jugar de una vez.' : 'La ronda ya terminó: juega desde la próxima.');
   $('btnTvGame').classList.toggle('hidden', !state.isHost);
   $('qrGameBox').classList.toggle('hidden', !base);
-  if (base) renderQR(`${base}/?room=${state.room.id}`, 'qrGameBox');
+  if (base) renderQR(roomUrl(base, state.room.id), 'qrGameBox');
   $('inviteModal').classList.remove('hidden');
 });
 $('btnInviteClose').addEventListener('click', () => $('inviteModal').classList.add('hidden'));

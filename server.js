@@ -39,7 +39,7 @@ function assetVersion() {
   let v = 0;
   for (const f of ['index.html', 'style.min.css', 'app.min.js', 'tv.html', 'tv.min.css', 'tv.min.js', 'vendor/qrcode.min.js', 'vendor/socket.io.min.js', 'fonts/figtree.woff2',
     'favicon.svg', 'favicon-32.png', 'favicon.ico', 'apple-touch-icon.png',
-    'manifest.webmanifest', 'icon-192.png', 'icon-512.png']) {
+    'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'compartir.jpg']) {
     try { v = Math.max(v, fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs); } catch (e) { /* ignorar */ }
   }
   return Math.floor(v).toString(36);
@@ -120,14 +120,45 @@ function buildPage(page, cssFile, android) {
     // "viewport-fit=cover" es para el notch del iPhone. En Android haría que la página pasara por
     // debajo de la barra de la hora y la de los botones, y hay navegadores que no avisan cuánto tapan.
     if (android) raw = raw.replace(', viewport-fit=cover', '');
-    const html = raw.replace(/__V__/g, version).replace(/__VOZ__/g, voiceVersion());
+    const html = raw.replace('<!-- vista previa -->', () => preview(PUBLIC_URL)).replace(/__V__/g, version).replace(/__VOZ__/g, voiceVersion());
     built.set(key, { version, html, br: zlib.brotliCompressSync(html) });
   }
   return built.get(key);
 }
+
+// Lo que se ve al mandar el enlace por WhatsApp: imagen, título y texto. Con el código de una sala abierta
+// dice de quién es. La imagen (compartir.jpg) va con la dirección completa y pesa menos de 300 KB, porque si no
+// WhatsApp no la muestra: https://developers.facebook.com/documentation/business-messaging/whatsapp/link-previews/
+const PUBLIC_URL = (process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''); // la dirección de internet, que Render da sola
+const htmlSafe = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function preview(origin, code = '') {
+  const room = code && rooms.get(code);
+  const host = room && (room.players.get(room.ownerKey) || room.players.get(room.hostKey));
+  const title = host ? `Únete al bingo de ${host.name}` : code ? 'Te invitaron a jugar bingo' : 'Bingo Familiar';
+  const text = room ? `Sala ${code} · Toca para recibir tu cartón y jugar desde tu celular. No hay que instalar nada.`
+    : 'Cada quien con su cartón, desde su celular. Entra, escribe tu nombre y a jugar en familia.';
+  return Object.entries({
+    'og:type': 'website', 'og:site_name': 'Bingo Familiar', 'og:locale': 'es_CO', 'og:title': title, 'og:description': text, 'og:url': `${origin}/${code}`,
+    'og:image': `${origin}/compartir.jpg?v=__V__`, 'og:image:type': 'image/jpeg', 'og:image:width': 1200, 'og:image:height': 630, 'og:image:alt': 'Bingo Familiar: balotas y cartones',
+  }).map(([property, content]) => `<meta property="${property}" content="${htmlSafe(content)}" />`).concat(
+    `<meta name="description" content="${htmlSafe(text)}" />`, '<meta name="twitter:card" content="summary_large_image" />').join('\n  ');
+}
+// Los que arman la vista previa. Solo a ellos se les personaliza con la sala y la dirección por la que
+// entraron; las personas reciben la página ya comprimida, igual para todas.
+const PREVIEWERS = /WhatsApp|facebookexternalhit|Twitterbot|TelegramBot|Slackbot|Discordbot|LinkedInBot/i;
+const ROOM_PATH = /^\/([A-HJ-NP-Z2-9]{4})$/i; // con las letras de los códigos (CODE_CHARS): /info no es una sala
+
 const sendPage = (page, cssFile) => (req, res) => {
   try {
-    const { version, html, br } = buildPage(page, cssFile, /Android/i.test(req.get('user-agent') || ''));
+    const agent = req.get('user-agent') || '';
+    const { version, html, br } = buildPage(page, cssFile, /Android/i.test(agent));
+    if (PREVIEWERS.test(agent)) {
+      const https = /^https/.test(req.get('x-forwarded-proto') || req.protocol); // Render atiende el https por delante
+      const origin = PUBLIC_URL || `http${https ? 's' : ''}://${req.get('host')}`;
+      const code = ROOM_PATH.exec(req.path)?.[1] || ROOM_PATH.exec(`/${req.query.room}`)?.[1] || '';
+      const fill = (tags) => tags.replace(/__V__/g, version);
+      return res.set('Cache-Control', 'no-store').type('html').send(html.replace(fill(preview(PUBLIC_URL)), () => fill(preview(origin, code.toUpperCase()))));
+    }
     const small = /\bbr\b/.test(req.get('accept-encoding') || '');
     res.vary('User-Agent');
     res.vary('Accept-Encoding');
@@ -140,7 +171,9 @@ const sendPage = (page, cssFile) => (req, res) => {
     res.status(500).send('Error al cargar el juego');
   }
 };
-app.get('/', sendPage('index.html', 'style.min.css'));
+const sendHome = sendPage('index.html', 'style.min.css');
+app.get('/', sendHome);
+app.get(ROOM_PATH, sendHome); // el enlace de una sala: /F4K7
 const sendTv = sendPage('tv.html', 'tv.min.css');
 app.get('/tv', (req, res) => (req.path.endsWith('/') ? res.redirect('/tv') : sendTv(req, res))); // sin "/" al final, por las rutas relativas
 

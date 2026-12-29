@@ -232,9 +232,11 @@ test('dormido: en vez de la página de espera de Render se abre la portada guard
   await sw.install();
   assert.deepEqual([...sw.boxes.keys()], ['bingo-1']);
   net = render;
-  const page = await sw.open('/?room=ABCD');
-  assert.match(page.text, /portada 1/);
-  await page.done();
+  for (const url of ['/ABCD', '/?room=ABCD']) {
+    const page = await sw.open(url);
+    assert.match(page.text, /portada 1/, url);
+    await page.done();
+  }
   assert.equal((await sw.open('/app.min.js?v=1', 'no-cors')).text, '/app.min.js 1', 'con sus archivos');
   assert.deepEqual([...sw.boxes.keys()], ['bingo-1'], 'la de Render no se guarda');
   net = () => new Promise(() => {}); // ni siquiera contesta

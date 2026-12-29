@@ -68,7 +68,7 @@ npm test         # compila y corre las pruebas automáticas
    - **Dirigir y jugar**: saca las balotas y además juega con sus cartones.
    - **Solo dirigir**: saca las balotas y ve el tablero con los 75 números.
    Aparece un **código de 4 caracteres** (ej. `F4K7`).
-2. **Unirse** — Los demás escriben su nombre y el código (o entran por el **QR** / enlace `?room=CODIGO`). Si el celular tenía guardada otra sala, manda la del enlace y aparece un botón para volver a la anterior.
+2. **Unirse** — Los demás escriben su nombre y el código (o entran por el **QR** / enlace `…/F4K7`). Si el celular tenía guardada otra sala, manda la del enlace y aparece un botón para volver a la anterior.
 3. **Cartones por persona** — El cantor toca **1, 2, 3 o 4** y a todos les llega esa misma cantidad, cada quien con números distintos; quien entra después también la recibe. Así todos tienen la misma posibilidad de ganar. Con **Libre**, cada jugador elige cuántos lleva. Cada quien ve los suyos en la sala (**"Ver mis cartones"**) y puede **cambiarlos por otros**.
 4. **Elegir modo y voz (el cantor)** — En la sala. Ahí mismo cada quien escoge el **sonido de su dispositivo**: voz, solo efectos o silencio.
 5. **Comenzar** — *"Comenzar el juego"*. A todos les sale un momento la tarjeta **¡A jugar!** con el dibujo de lo que hay que completar. Abajo se ve cuántos están listos (y, en modo Libre, quién falta por elegir); el cantor puede **quitar** a quien ya no esté con la **✕** de su nombre.
@@ -225,7 +225,7 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - 😂 **Reacciones** durante la partida (👏 🎉 😂 😱 ❤️): vuelan por la pantalla de todos. Los jugadores las tienen abajo; el cantor, en el botón 😀.
 - 💬 **Chat corto** (botón arriba a la derecha): mensajes (máx. 120 caracteres, últimos 60).
 - 📳 **Sonido y vibración** al marcar un número y cuando te falta uno (el iPhone no permite vibrar desde una página web).
-- 📤 **Compartir enlace** (lobby y juego): menú de compartir del móvil o WhatsApp → `…/?room=CODIGO`. Durante la partida muestra también el QR y el código, para que entre alguien más.
+- 📤 **Compartir enlace** (lobby y juego): menú de compartir del móvil o WhatsApp → `…/F4K7` (los de antes, `…/?room=F4K7`, siguen sirviendo). En WhatsApp sale una tarjeta con la imagen `compartir.jpg`, quién invita y el código; la arma `preview` en `server.js`, pensada para la dirección de internet: con la de la Wi‑Fi de la casa puede que WhatsApp no la muestre. Durante la partida muestra también el QR y el código, para que entre alguien más.
 - 🔔 **Avisos**: *"X se desconectó"*, *"X volvió"*, *"X salió"*, *"🎤 Ahora dirige: X"*.
 - ⏱ **Estadísticas de ronda**: cronómetro en vivo y, al ganar, *"2:30 · 38 balotas"*.
 - 👀 **Espectadores** (ver arriba).
@@ -235,7 +235,7 @@ El cantor elige la voz en el lobby y puede escucharla con **Probar**. Todas est�
 - 👑 **Cantor**: si se desconecta se le esperan 20 segundos (recargar la página no le quita el mando); si no vuelve, el rol pasa temporalmente a otro; **cuando el creador vuelve, recupera el rol**. Si el creador sale con 🚪, el rol queda para el nuevo cantor.
 - ⏳ **Si la sala se pierde** (p. ej. reinicio de Render) y se jugaba sin apostar, la app avisa: *"La sala se perdió porque el servidor se reinició. Crea una sala nueva…"*.
 - ⌨️ **Atajos del cantor**: `Espacio` = sacar balota · `A` = pausa / automático · `Esc` = cerrar modales/chat.
-- 📱 **PWA**: `manifest.webmanifest` + iconos 192/512 + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
+- 📱 **PWA**: `manifest.webmanifest` (iconos, uno aparte con margen para el recorte redondo de Android, y capturas `instalar-*.jpg`) + service worker (`sw.js`) → el navegador ofrece **"Instalar app"** (Android/Chrome).
 - 😴 **Abre aunque el servidor duerma** (`sw.js`): la portada siempre se pide a la red, para tener la última versión. Si en 2,5 segundos no contesta el bingo, o contesta la página de espera de Render, se abre la que quedó guardada. El servidor firma la suya con `X-Bingo` y así se distinguen. Lo que se toque mientras tanto (*Unirme*, *Crear sala*) se hace al conectar, una sola vez. Si resulta que ya hay otra versión, la portada se renueva sola, salvo que estén escribiendo. Solo funciona con https o en `localhost`: por Wi‑Fi, con la dirección de la Mac, no se activa.
 - 🎨 **Sus colores en cualquier celular**: la página declara que sirve en claro y en oscuro (`color-scheme`), para que el modo oscuro de Android no la recoloree. Si aun así Samsung Internet la oscurece, en sus ajustes, en *Labs*, está la opción de usar el tema oscuro del propio sitio (*Use website dark theme*).
 - 🟰 **Se ve igual en iPhone, Android y TV**: la letra va con la app (*Figtree*, `public/fonts/`) y los emojis, las banderas y la estrella del cartón son dibujos propios (`public/comun/dibujos.js`), porque cada celular trae los suyos. Las preguntas ("¿Salir de la sala?") también son de la app y no del navegador. Lo único distinto: el botón de pantalla completa sale en Android, porque el iPhone no lo permite. Un emoji nuevo en la app necesita su dibujo (hay una prueba que lo revisa).
@@ -302,7 +302,9 @@ public/fonts/              La letra de la app (Figtree, licencia libre OFL)
 public/audio/<voz>/       488 grabaciones por voz, 8 voces
 public/audio/despierta.mp4  Video sin sonido que mantiene la pantalla encendida sin HTTPS
 public/vendor/            socket.io.min.js · qrcode.min.js
-public/manifest.webmanifest, sw.js, icon-192.png, icon-512.png, favicon.svg, favicon.ico, apple-touch-icon.png
+public/manifest.webmanifest, sw.js, icon-192.png, icon-512.png, icon-maskable-512.png, favicon.svg, favicon-32.png, favicon.ico, apple-touch-icon.png
+public/compartir.jpg      La imagen del enlace en WhatsApp (1200×630, menos de 300 KB)
+public/instalar-*.jpg     Las capturas que muestra Android al instalar
 scripts/build-br.js       Genera los .br (Brotli) y la versión de las grabaciones al hacer npm run build
 scripts/voces.py          Libreto y grabación de las voces (npm run voces)
 test/servidor.test.js     Pruebas de reglas y salas
@@ -315,6 +317,7 @@ test/pozo.test.js         Pruebas de las cuentas: que la plata siempre cuadre, y
 test/pozo-pantallas.test.js  Pruebas de jugar apostando en los celulares y la TV
 test/figuras.test.js      Pruebas de las formas de ganar
 test/puesto.test.js       Pruebas de que nadie salga repetido en la lista
+test/enlace.test.js       Pruebas del enlace corto, la tarjeta de WhatsApp y los iconos
 test/liviano.test.js      Pruebas de lo que pesa cada cosa y de abrir con el servidor dormido
 test/foto-qr.test.js      Pruebas de encontrar el QR dentro de una captura
 test/helpers.js           Utilidades de las pruebas

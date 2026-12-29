@@ -6,6 +6,7 @@
 const PATIENCE = 2500; // ms que se espera a la red antes de abrir la guardada
 const SIGNED = 'X-Bingo'; // con esto firma el servidor su portada: la versión
 
+const HOME = /^\/([A-HJ-NP-Z2-9]{4})?$/i; // la portada, sola o con el código de una sala (/F4K7)
 const saved = (what) => caches.match(what, { ignoreVary: true });
 
 // Guarda la portada con todo lo que necesita, y borra la versión anterior. La portada va de última:
@@ -42,7 +43,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (request.mode === 'navigate' && url.pathname === '/') event.respondWith(openHome(event));
+  if (request.mode === 'navigate' && HOME.test(url.pathname)) event.respondWith(openHome(event));
   else if (url.searchParams.has('v') && !url.pathname.startsWith('/audio/')) {
     event.respondWith(saved(request).then((res) => res || fetch(request)));
   }

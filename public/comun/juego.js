@@ -51,6 +51,8 @@ export function baseUrl(serverInfo, at = location) {
   if (!serverInfo) return '';
   return (serverInfo.urls && serverInfo.urls[0]) || localNameUrl(serverInfo);
 }
+// El enlace de una sala: corto, para que se vea bien al compartirlo y el QR sea más fácil de leer.
+export const roomUrl = (base, id) => `${base}/${id}`;
 export function localNameUrl(serverInfo) {
   return serverInfo && serverInfo.localName ? `http://${serverInfo.localName}:${serverInfo.port}` : '';
 }

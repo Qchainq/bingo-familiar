@@ -482,7 +482,7 @@ test('se ve igual en iPhone y en Android: letra propia y emojis dibujados', asyn
   const { draw } = await import(`data:text/javascript;base64,${Buffer.from(read('comun/dibujos.js')).toString('base64')}`);
   const drawn = (text) => draw(text).replace(/<bingo-emo.*?<\/bingo-emo>/gs, '');
   const emoji = /[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
-  const used = ['app.js', 'tv.js', 'index.html', 'tv.html', 'comun/voz.js'].flatMap((f) => read(f).split('\n').filter((l) => !/^\s*\/\//.test(l) && !l.includes('Únete a mi Bingo')));
+  const used = ['app.js', 'tv.js', 'index.html', 'tv.html', 'comun/voz.js'].flatMap((f) => read(f).split('\n').filter((l) => !/^\s*\/\//.test(l)));
   assert.deepEqual(used.filter((l) => emoji.test(drawn(l))), []);
 
   const page = track(await h.openPage('/', { name: 'Lucía' }));

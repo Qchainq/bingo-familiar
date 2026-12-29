@@ -3,7 +3,7 @@
 // TV son viejos: aquí nada de funciones más nuevas (flatMap, Object.fromEntries, matchAll…).
 import {
   AVATAR_COLORS, GOAL_LABEL, GOAL_WIN, LETTERS, MODES, MODE_GOALS, SPIN_MS,
-  baseUrl, esc, letterFor, modeOf, patternSvg, pesos,
+  baseUrl, esc, letterFor, modeOf, patternSvg, pesos, roomUrl,
 } from './comun/juego.js';
 import { draw } from './comun/dibujos.js';
 import { followRoom } from './comun/estado.js';
@@ -268,7 +268,7 @@ function renderLobby(r) {
   setText('code', r.id);
   if (base) {
     setText('url', base.replace(/^https?:\/\//, ''));
-    renderQr(`${base}/?room=${r.id}`);
+    renderQr(roomUrl(base, r.id));
   }
   renderPay(r);
   const all = r.players;
